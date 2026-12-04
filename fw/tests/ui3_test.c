@@ -10974,6 +10974,105 @@ static void test_editor_own_texts(void)
     home_key(3);
 }
 
+/* EDIT on a marked block (specs/ui/screens/editor.md#edit-on-a-block): the note editor on all its cells, each line
+ * reaching only the cells it means something in; K1 / K2 shift, stopping at a limit, K3 / K4 set; a key moves the
+ * notes; LFO clears; SEL nothing; HOME drops, EDIT keeps; a block of one cell: the cell's own */
+static void blk_put(int r, int t, int has, int note, int vol, int code, int val)
+{
+    rec_cell_t c;
+    memset(&c, 0, sizeof c);
+    c.has = (uint8_t)has; c.note = (uint8_t)note; c.vol = (uint8_t)vol;
+    if (has & RC_CMD) { c.n = 1; c.cmd[0][0] = (uint8_t)code; c.cmd[0][1] = (uint8_t)val; }
+    ed_put_cell(OWN, r, t, &c);
+}
+static int blk_get(int r, int t, rec_cell_t *c) { memset(c, 0, sizeof *c); int h = ed_cell(OWN, r, t, c); if (!(c->has & RC_CMD)) c->n = 0; return h; }
+static const char *blk_ft(void) { uint8_t col; const char *f = ui_screen_now()->footer(&col); return f ? f : ""; }
+static void blk_mark(int rows, int trks)                /* from row 00, track 00 */
+{
+    turn(K_SELECT, -70); turn(K_ALG, -16);
+    editor_menu("MARK");
+    tap(B_SEL);
+    turn(K_SELECT, rows); turn(K_ALG, trks);
+}
+static void test_editor_block_edit(void)
+{
+    rec_cell_t a, b, c, d, e;
+    own_new();
+    blk_put(0, 0, RC_NOTE | RC_VOL, 60, 0x40, 0, 0);
+    blk_put(1, 0, RC_NOTE, REC_NOTE_OFF, 0, 0, 0);
+    blk_put(2, 0, RC_NOTE | RC_VOL | RC_CMD, 64, 0x60, 0x0A, 0x10);
+    blk_put(3, 0, RC_CMD, 0, 0, 0x0A, 0x08);
+    blk_put(0, 1, RC_NOTE, 67, 0, 0, 0);
+    blk_mark(3, 1);
+    tap(B_EDIT);
+    check(!strcmp(blk_ft(), "3 OF 8 CELLS"), "block EDIT: the note editor on the block, NOTE: 3 OF 8 CELLS");
+    shot("ui3_editor_block");
+    int m = ui_midi(UI_WHITE[5]);
+    key(UI_WHITE[5], 1); key(UI_WHITE[5], 0); run(100);
+    blk_get(0, 0, &a); blk_get(2, 0, &b); blk_get(0, 1, &c); blk_get(1, 0, &d);
+    check(a.note == m && b.note == m + 4 && c.note == m + 7 && d.note == REC_NOTE_OFF,
+          "block: a key moves the notes, the first (row 00, track 00) onto the key's; the note off stays");
+    key(UI_WHITE[0], 1); key(UI_WHITE[0], 0); run(100);  /* (back near C-4: the shifts below stay in range) */
+    turn(K_SELECT, 2);
+    check(!strcmp(blk_ft(), "3 OF 8 CELLS"), "block VOLUME: the cells with a note or a volume");
+    turn(K_K1, 1); turn(K_K2, 1);
+    blk_get(0, 0, &a); blk_get(2, 0, &b); blk_get(0, 1, &c);
+    check(a.vol == 0x51 && b.vol == 0x71 && !(c.has & RC_VOL), "block VOLUME: K1, K2 shift the volumes there (51, 71), none given");
+    turn(K_K2, 1);
+    blk_get(0, 0, &a); blk_get(2, 0, &b);
+    check(a.vol == 0x5F && b.vol == 0x7F, "block VOLUME: a shift stops where the first meets the limit (5F, 7F)");
+    turn(K_K1, 1);
+    blk_get(0, 0, &a);
+    check(a.vol == 0x5F && ui_toast_now() && !strcmp(ui_toast_now(), "AT THE TOP"), "block VOLUME: at the limit, AT THE TOP, nothing moves");
+    turn(K_K3, -1);
+    blk_get(0, 0, &a); blk_get(2, 0, &b); blk_get(0, 1, &c); blk_get(1, 0, &d);
+    check(a.vol == 0x5F && b.vol == 0x5F && (c.has & RC_VOL) && c.vol == 0x5F && !(d.has & RC_VOL),
+          "block VOLUME: K3 down sets every one to the lowest (5F), the note's cells too, not the note off's");
+    turn(K_SELECT, -1);
+    turn(K_K1, 1);
+    blk_get(0, 0, &a); blk_get(2, 0, &b); blk_get(0, 1, &c); blk_get(1, 0, &d); blk_get(3, 0, &e);
+    check((a.has & RC_INS) && (b.has & RC_INS) && (c.has & RC_INS) && a.cart == c.cart && a.slot == c.slot &&
+          !(d.has & RC_INS) && !(e.has & RC_INS), "block INSTR: the instrument goes into the cells with a note only");
+    turn(K_SELECT, 2);                                  /* CMD 1: the A command, in 2 cells */
+    check(!strcmp(blk_ft(), "2 OF 8 CELLS"), "block CMD 1: the cells holding it, 2 OF 8 CELLS");
+    shot("ui3_editor_block_cmd");
+    blk_get(2, 0, &b); blk_get(3, 0, &e);
+    int b0 = b.cmd[0][1], e0 = e.cmd[0][1];
+    turn(K_ALG, 1); turn(K_K1, 1);
+    blk_get(2, 0, &b); blk_get(3, 0, &e);
+    check(b.cmd[0][1] != b0 && b.cmd[0][1] - b0 == e.cmd[0][1] - e0, "block CMD 1: K1 shifts its value in both cells alike");
+    turn(K_ALG, -1);
+    turn(K_SELECT, 1);                                  /* + COMMAND */
+    turn(K_K1, 1);
+    blk_get(0, 0, &a); blk_get(2, 0, &b); blk_get(3, 0, &e);
+    check(a.n == 1 && a.cmd[0][0] == 0x00 && b.n == 2 && e.n == 1, "block + COMMAND: a new one (ARPEGGIO) in the cells with a note");
+    turn(K_K1, -1);                                     /* (the cursor on the line it made: none removes it) */
+    blk_get(0, 0, &a); blk_get(2, 0, &b);
+    check(a.n == 0 && b.n == 1 && b.cmd[0][0] == 0x0A, "block: a line turned to none removes it from every cell");
+    tap(B_SEL);
+    check(!ui_top() && !strncmp(blk_ft() + 1, " OF 8 CELLS", 11), "block: SEL does nothing");
+    tap(B_LFO);
+    int empty = 1;
+    for (int r = 0; r < 4; r++) for (int t = 0; t < 2; t++) empty &= !blk_get(r, t, &a);
+    check(empty, "block: LFO clears it");
+    tap(B_HOME);
+    blk_get(0, 0, &a); blk_get(3, 0, &e);
+    check(a.note == 60 && a.vol == 0x40 && !(a.has & RC_INS) && e.n == 1 && e.cmd[0][1] == 0x08,
+          "block: HOME drops every change since EDIT");
+    blk_mark(3, 1);
+    tap(B_EDIT); turn(K_K1, 1); tap(B_EDIT);
+    blk_get(0, 0, &a); blk_get(0, 1, &c);
+    check(a.note == 61 && c.note == 68, "block: K1 on NOTE a semitone up; EDIT keeps it");
+    blk_mark(0, 0);
+    tap(B_EDIT);
+    key(UI_WHITE[3], 1); key(UI_WHITE[3], 0); run(100);
+    blk_get(0, 0, &a); blk_get(0, 1, &c);
+    check(!strstr(blk_ft(), "CELLS") && a.note == ui_midi(UI_WHITE[3]) && c.note == 68,
+          "a block of one cell: the cell's own note editor (a key: its note alone)");
+    tap(B_EDIT);
+    tap(B_HOME); run(200);
+}
+
 /* never listed, never taken: FUSION's PATTERN knob, a song position's K1 PATTERN, NEW / CLONE / MOVE's free number;
  * the keys' song FE and the EDITOR's pattern FE side by side */
 static void test_editor_own_hidden(void)
@@ -14350,6 +14449,7 @@ int main(int argc, char **argv)
     test_editor_own_load_long();
     test_editor_own_warning();
     test_editor_own_texts();
+    test_editor_block_edit();
     test_editor_own_hidden();
     test_editor_own_settings();
     test_editor_own_revert_all();                       /* (saves) */

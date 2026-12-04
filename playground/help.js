@@ -122,7 +122,7 @@ PTFM.help = (function () {
             "{EDIT}: THE NOTE EDITOR, NEXT PAGE",
             "FOOTER RIGHT: THE COMMAND, IN WORDS",
         ], [
-            "THE NOTE EDITOR: {EDIT} ON A CELL",
+            "THE NOTE EDITOR: {EDIT} ON A CELL OR BLOCK",
             "ON SCREEN: THE CELL, A FIELD A LINE",
             "  NOTE, INSTR (ITS SOUND), VOLUME,",
             "  CMD 1 TO 4",
@@ -138,6 +138,7 @@ PTFM.help = (function () {
             "{LFO}: CLEAR THE CELL",
             "FOOTER: THE FIELD, IN WORDS",
             "{EDIT}: DONE, {HOME}: DROP THE CHANGES",
+            "ON A BLOCK: {K1}, {K2} SHIFT, {K3}, {K4} SET",
         ], [
             "RECORDING LIVE: WITH {REC} ON",
             "{PLAY}: RECORDING STARTS AS YOU LET GO",

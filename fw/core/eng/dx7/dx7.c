@@ -640,7 +640,7 @@ PLAT_COLD void dx7_note_on(dx7_voice_t *v, const uint8_t *vced, int note, int ve
         }
 }
 
-void dx7_note_off(dx7_voice_t *v)
+PLAT_COLD void dx7_note_off(dx7_voice_t *v)            /* FM-1: PLAT_COLD (once a note) */
 {
     int op;
     for (op = 0; op < 6; op++)

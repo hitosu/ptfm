@@ -37,7 +37,7 @@ PTFM.ui = (function () {
         place: 0xF000,
         pattern: M.EDITOR_PATTERN,                           /* (the EDITOR's: its own at first) */
         mutes: new Array(16).fill(false), solo: -1,
-        version: "1.0", dev: true,                           /* (fw/VERSION's number, checked by checks.js; the playground a dev build) */
+        version: "1.1", dev: true,                           /* (fw/VERSION's number, checked by checks.js; the playground a dev build) */
     };
     U.now = () => performance.now();
     U.set = k => M.state.settings[k];

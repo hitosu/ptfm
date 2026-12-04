@@ -14,6 +14,25 @@ Each change is one entry, its kind first:
 - **BUG:** something fixed;
 - **REMOVED:** something taken out.
 
+## 1.1 (2026-12-04)
+
+- FEATURE: The EDITOR edits a block's cells all at once: EDIT inside a marked block opens the note editor on every cell
+  of it. Each line shows one value or a range (`C-4 TO G-4`; INSTR `MIXED` when the notes play different sounds), a
+  line for each command the block holds, and the footer how many cells the line reaches (`3 OF 8 CELLS`). A change
+  goes only where it means something: NOTE and INSTR into the cells with a note, VOLUME into those with a volume, a
+  command's line into the cells holding it, `+ COMMAND` into the cells with a note (a cell that would hold it twice, or
+  a fifth, is left out: `CELLS LEFT OUT: 2`). K1 and K2 shift every value keeping their differences, stopping when the
+  first reaches its limit (`AT THE TOP`, `AT THE BOTTOM`); K3 and K4 set them all to one. A key moves the notes so the
+  block's first becomes the key's; LFO clears the block; EDIT keeps the changes, HOME drops them, each change one
+  edit. A block of one cell opens the cell's own note editor.
+- FEATURE: The EDITOR page's PATTERN tab does the same for a block marked on the grid (dragged, or Shift with a click or
+  the arrow keys): its panel shows the block's ranges and changes all its cells as one step UNDO takes back. Its keys
+  move the notes (ONE NOTE or Shift+key sets them all to the key's), − and + shift the values stopping at a limit, the
+  slider and fields set them; COMMANDS lists each command with how many cells hold it, `+ COMMAND` adds one to the
+  cells with a note, and CLEAR THE BLOCK empties it.
+- CHANGE: PT/FM's card in The Firmware Hub's catalogue shows its logo, its two names and tracker rows in the engines'
+  colours, drawn in the FM-1's own fonts, in place of a PLAYBACK screen.
+
 ## 1.0 (2026-11-23)
 
 - FEATURE: The keys play as hard as you press them. The FM-1 reads how deep each key from F3 to C5 sits as it lands

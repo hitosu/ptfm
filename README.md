@@ -14,7 +14,7 @@ ProTracker tradition, whose tracks play synth engines and samples side by side.
 
 **https://hitosu.github.io/ptfm/**: install it, try it in the emulator, read the manual, open the editor.
 
-**Current version: 1.0** (2026-11-23); what changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Current version: 1.1** (2026-12-04); what changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Videos** on YouTube: [INTRODUCING PT/FM](https://youtu.be/95bZPtyD5rE),
 [PT/FM: UNDER THE HOOD](https://youtu.be/M6I354-Xu5I),

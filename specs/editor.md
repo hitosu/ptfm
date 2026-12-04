@@ -595,7 +595,16 @@ The Juno-60's sliders are read unrounded (a tape value over 255; ENV A from its 
   - the cell's panel: a keyboard of the FM-1's 27 keys with the octave, NOTE OFF and NO NOTE; the instrument from a
     list of cartridges and their instruments by name; the volume; up to four commands, each from a list grouped as
     [files/commands.md](files/commands.md) groups them, its value and its meaning in words;
-  - COPY, CUT, PASTE, CLEAR, TRANSPOSE ±1 and ±12, INSERT ROW, DELETE ROW, the EDIT STEP;
+  - **a block of two cells or more marked, the panel is the block's** ([proposals/202612041506-editor-block-edit.md](proposals/202612041506-editor-block-edit.md)):
+    each part shows one value or a range (`C-4 … G-4`, `40 … 60`, `MIXED`) and reaches only the cells it means
+    something in: the note's, the instrument's and a new command's the cells with a note; the volume's those with a
+    note or a volume; a command's line (one for each command the block holds, by what it is, `3 OF 8`; a parameter's
+    with its engine) the cells holding it. − and + move every value keeping their differences, stopping where the first meets a limit
+    (`AT THE TOP`, `AT THE BOTTOM`); the slider and the fields
+    set them all to one; a key moves the notes so the block's first (rows down, then tracks across) becomes the key's,
+    ONE NOTE (or Shift + a key) writes it in every cell with a note. A full cell is left out, the status line says how
+    many (`1 CELL FULL`); CLEAR THE BLOCK; each change one step of UNDO;
+  - COPY, CUT, PASTE, CLEAR, TRANSPOSE ±1 and ±12 (as the block's − and +), INSERT ROW, DELETE ROW, the EDIT STEP;
   - keys for a keyboard: the arrows, Page Up and Down, Home, End, Tab; the computer's keys write notes as the FM-1's
     keys play them (`Z S X D C F V …` from F3); `=` a note off; Delete clears; Ctrl+C, X, V; Space plays.
 - **SAMPLE:** its waveform with a selection ([cutting](#cutting-a-sample-the-selection)): TRIM, TRIM SILENCE,

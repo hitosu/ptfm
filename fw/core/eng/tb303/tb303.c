@@ -57,7 +57,7 @@ static void tb_accent(tb_voice_t *v, int accent)   /* triggerNote / slideToNote'
     v->rel = accent ? TB_REL_A : TB_REL_N;
 }
 
-void tb_note_on(tb_voice_t *v, const uint8_t *knobs, int note, int accent)
+PLAT_COLD void tb_note_on(tb_voice_t *v, const uint8_t *knobs, int note, int accent)   /* (once a note) */
 {
     int i;
     if (!tb_active(v)) {                 /* (silent: start clean, as Open303 does when idle) */
@@ -77,7 +77,7 @@ void tb_note_on(tb_voice_t *v, const uint8_t *knobs, int note, int accent)
     v->gate = 1;
 }
 
-void tb_slide_to(tb_voice_t *v, int note, int accent)
+PLAT_COLD void tb_slide_to(tb_voice_t *v, int note, int accent)
 {
     v->inc_to = TB_NOTE_INC[note & 127];
     tb_accent(v, accent);

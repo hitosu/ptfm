@@ -192,8 +192,9 @@ ED.tabs.kinds.pattern = function (t, api) {
 
     /* ---- the cell's panel ---- */
     function drawInsp() {
-        const { r, t: tt } = pv.cur, x = cellAt(r, tt);
+        const { r, t: tt } = pv.cur, x = cellAt(r, tt), bs = rect();
         insp.textContent = "";
+        if (bs.r1 > bs.r0 || bs.t1 > bs.t0) { drawBlock(bs); return; }
         insp.append(h("div", { class: "where" }, "ROW " + H2(r) + " · TRACK " + H2(tt)));
         insp.append(h("div", { class: "grp" }, h("h4", null, "NOTE ", h("span", { class: "dim" }, x && x.note ? R.noteName(x.note) : "NONE")),
             piano(pv.oct, n => writeNote(n, false), x && x.note >= 12 ? x.note : null),
@@ -257,16 +258,203 @@ ED.tabs.kinds.pattern = function (t, api) {
         insp.append(box, h("button", { class: "btn small danger", onclick: () => mutate(cells => { cells.delete(key(r, tt)); }, "CELL CLEARED") }, "CLEAR THE CELL"),
             h("p", { class: "hint" }, "KEYS: THE ARROWS MOVE · SHIFT MARKS A BLOCK · Z S X D C … WRITE NOTES AS THE FM-1'S KEYS (F3 UP) · = A NOTE OFF · DELETE CLEARS · CTRL+C X V · SPACE PLAYS"));
     }
-    function setIns(v) {
-        const { r, t: tt } = pv.cur;
+    /* ---- the block's panel (a block of two cells or more): each line reaches only the cells it means something in ---- */
+    const NOTED = x => x && x.note >= 12;
+    const blockCells = s => { const out = []; for (let r = s.r0; r <= s.r1; r++) for (let tt = s.t0; tt <= s.t1; tt++) out.push({ r, t: tt, x: cellAt(r, tt) }); return out; };
+    /* a command's line: what it is (a parameter with its track's engine, a sub-command with its sub) */
+    const lineKey = (c, eng) => C.group(c[0]) === "PARAM" ? "P" + c[0] + "|" + eng : c[0] === 0x0E || c[0] === 0x21 ? c[0] + "/" + (c[1] >> 4) : String(c[0]);
+    const CHOICE = c => c === 0xAE || c === 0xAF;      /* which effect: a choice, no order to keep */
+    const span = (lo, hi, f) => lo === hi ? f(lo) : f(lo) + " … " + f(hi);
+    /* a shift moves every value the line reaches by the same steps, and stops where the first of them meets a limit:
+     * no difference is ever lost (the slider and the fields set them all to one). d: the steps; get(cell) its value or
+     * null (not reached), set(cell, v); lo..hi */
+    function shiftLine(d, get, set, lo, hi, what) {
+        const s = rect();
+        let mn = Infinity, mx = -Infinity;
+        for (let r = s.r0; r <= s.r1; r++) for (let tt = s.t0; tt <= s.t1; tt++) { const o = cellAt(r, tt), v = o ? get(o, r, tt) : null; if (v != null) { mn = Math.min(mn, v); mx = Math.max(mx, v); } }
+        if (mn === Infinity) return;
+        const off = clamp(d, lo - mn, hi - mx);
+        if (!off) { U.status(d > 0 ? "AT THE TOP" : "AT THE BOTTOM"); return; }
+        mutate(cells => {
+            for (let r = s.r0; r <= s.r1; r++) for (let tt = s.t0; tt <= s.t1; tt++) {
+                const o = cells.get(key(r, tt)), v = o ? get(o, r, tt) : null;
+                if (v != null) set(editCell(cells, r, tt), v + off, r, tt);
+            }
+        }, what);
+    }
+    function shiftNotes(k) {
+        shiftLine(k, o => NOTED(o) ? o.note : null, (c, v) => { c.note = v; }, 12, 127, "TRANSPOSED " + (k > 0 ? "+" : "") + k);
+    }
+    const said = (full, has) => { const w = []; if (full) w.push(U.plural(full, "CELL") + " FULL"); if (has) w.push(U.plural(has, "CELL") + (has === 1 ? " HAS IT" : " HAVE IT")); if (w.length) U.status(w.join(" · ")); };
+    const vbtns = (fn, big) => [-big, -1, 1, big].map(k => h("button", { class: "btn small", title: k < 0 ? "LOWER, EACH CELL KEEPING ITS DIFFERENCE" : "HIGHER, EACH CELL KEEPING ITS DIFFERENCE", onclick: () => fn(k) }, (k > 0 ? "+ " : "− ") + Math.abs(k)));
+    function drawBlock(s) {
+        const all = blockCells(s), notes = all.filter(c => NOTED(c.x)), nr = s.r1 - s.r0 + 1, nt = s.t1 - s.t0 + 1;
+        const nw = t => h("span", { style: "white-space:nowrap" }, t);
+        insp.append(h("div", { class: "where" }, nw("BLOCK " + nr + " × " + nt), " · ", nw("ROWS " + H2(s.r0) + (nr > 1 ? "-" + H2(s.r1) : "")), " · ", nw("TRACKS " + H2(s.t0) + (nt > 1 ? "-" + H2(s.t1) : ""))));
+        /* NOTE: a key moves the block so its first note becomes it; ONE NOTE (or Shift) writes that note in every cell with a note */
+        const nv = notes.map(c => c.x.note), nlo = Math.min(...nv), nhi = Math.max(...nv);
+        const onKey = (n, e) => {
+            if (!notes.length) { U.status("NO NOTES IN THE BLOCK"); return; }
+            if (pv.keyAll || (e && e.shiftKey)) mutate(cells => { for (const c of notes) editCell(cells, c.r, c.t).note = n; }, "EVERY NOTE " + R.noteName(n));
+            else shiftNotes(n - notes[0].x.note);
+            audition(n, notes[0].r, notes[0].t);
+        };
+        insp.append(h("div", { class: "grp" }, h("h4", null, "NOTE ", h("span", { class: "dim" }, notes.length ? span(nlo, nhi, R.noteName) : "NONE")),
+            piano(pv.oct, onKey, notes.length && nlo === nhi ? nlo : null),
+            h("div", { class: "octrow" }, h("button", { class: "btn small", onclick: () => { pv.oct = clamp(pv.oct - 1, 1, 7); drawInsp(); } }, "◀ OCTAVE"),
+                h("span", { class: "mono" }, R.noteName(53 + (pv.oct - 4) * 12) + "–" + R.noteName(79 + (pv.oct - 4) * 12)),
+                h("button", { class: "btn small", onclick: () => { pv.oct = clamp(pv.oct + 1, 1, 7); drawInsp(); } }, "OCTAVE ▶"), h("span", { class: "grow" }),
+                h("div", { class: "seg" }, [false, true].map(v => h("button", { class: !!pv.keyAll === v ? "on" : "",
+                    title: v ? "A KEY WRITES ITS NOTE IN EVERY CELL WITH A NOTE (SHIFT + A KEY TOO)" : "A KEY MOVES THE BLOCK SO ITS FIRST NOTE BECOMES THE KEY'S",
+                    onclick: () => { pv.keyAll = v; drawInsp(); } }, v ? "ONE NOTE" : "MOVE")))),
+            h("div", { class: "octrow" }, ...vbtns(shiftNotes, 12))));
+        /* INSTRUMENT: into every cell with a note */
+        const iv = [...new Set(notes.map(c => c.x.ins))];
+        const sel = h("select", { disabled: !notes.length, onchange: e => setIns(e.target.value, notes) });
+        if (iv.length > 1) sel.append(h("option", { value: "?", selected: true }, "MIXED"));
+        sel.append(h("option", { value: "", selected: iv.length === 1 && iv[0] < 0 }, "NO INSTRUMENT (THE TRACK'S LAST)"));
+        const one = iv.length === 1 && iv[0] >= 0 ? iv[0] : -1, cur = one >= 0 ? cartOf(one >> 8) : null, curKey = cur ? cur.key + "|" + (one & 255) : "";
+        for (const c of carts()) {
+            const names = slotNames(c.kind, c.payload);
+            const g = h("optgroup", { label: c.label + " " + R.unpackName(c.payload.subarray(0, 9), 12) + " · " + M.ENGINE[c.kind] });
+            names.forEach((n, i) => { if (n != null) g.append(h("option", { value: c.key + "|" + i, selected: curKey === c.key + "|" + i }, c.label + ":" + H2(i) + " " + n)); });
+            sel.append(g);
+        }
+        if (one >= 0 && !cur) sel.append(h("option", { value: "?", selected: true }, H2(one >> 8) + ":" + H2(one & 255) + " (NOT HERE)"));
+        insp.append(h("div", { class: "grp" }, h("h4", null, "INSTRUMENT ", h("span", { class: "dim" }, U.plural(notes.length, "NOTE"))), sel));
+        /* VOLUME: the cells with a note, and those holding a volume */
+        const vc = all.filter(c => c.x && (NOTED(c.x) || c.x.vol >= 0)), withV = vc.filter(c => c.x.vol >= 0).map(c => c.x.vol);
+        const vlo = Math.min(...withV), vhi = Math.max(...withV);
+        const out = h("output", null, withV.length ? span(vlo, vhi, H2) : "--");
+        const rng = h("input", { type: "range", min: 0, max: 127, value: withV.length ? vhi : 0x7F, disabled: !vc.length, title: "SETS EVERY CELL TO ONE VOLUME" });
+        rng.style.setProperty("--p", (100 * +rng.value / 127) + "%");
+        rng.addEventListener("input", () => { out.textContent = H2(+rng.value); rng.style.setProperty("--p", (100 * +rng.value / 127) + "%"); });
+        rng.addEventListener("change", () => mutate(cells => { for (const c of vc) editCell(cells, c.r, c.t).vol = +rng.value; }, "EVERY VOLUME " + H2(+rng.value)));
+        const box = h("input", { type: "checkbox", checked: vc.length > 0 && withV.length === vc.length, disabled: !vc.length,
+            onchange: e => mutate(cells => {
+                if (e.target.checked) { for (const c of notes) { const x = editCell(cells, c.r, c.t); if (x.vol < 0) x.vol = 0x7F; } }
+                else for (const c of all) if (c.x && c.x.vol >= 0) editCell(cells, c.r, c.t).vol = -1;
+            }, e.target.checked ? "VOLUMES SET" : "NO VOLUMES") });
+        box.indeterminate = withV.length > 0 && withV.length < vc.length;
+        const vshift = k => shiftLine(k, o => o.vol >= 0 ? o.vol : null, (c, v) => { c.vol = v; }, 0, 127, "VOLUMES " + (k > 0 ? "+" : "−") + Math.abs(k));
+        insp.append(h("div", { class: "grp" }, h("h4", null, "VOLUME"),
+            h("label", { class: "octrow", style: "cursor:pointer" }, box, "SET", h("span", { class: "grow" }), out), rng,
+            h("div", { class: "octrow" }, ...vbtns(vshift, 16))));
+        /* the commands, by what they are, not by their slot */
+        const lines = new Map(), engs = new Set();
+        for (const c of all) {
+            const eng = C.engineName(engineAt(c.r, c.t));
+            if (NOTED(c.x)) engs.add(eng);
+            for (const cmd of (c.x && c.x.cmds) || []) {
+                const lk = lineKey(cmd, eng);
+                const e = C.entryOf(cmd, eng), v = C.valueOf(e, cmd);
+                const L = lines.get(lk) || { lk, eng, cmd, e, n: 0, lo: v, hi: v, engs: new Set() };
+                L.n++; L.lo = Math.min(L.lo, v); L.hi = Math.max(L.hi, v); L.engs.add(eng);
+                lines.set(lk, L);
+            }
+        }
+        const cbox = h("div", { class: "grp" }, h("h4", null, "COMMANDS ", h("span", { class: "dim" }, "EACH IN THE CELLS THAT HOLD IT")));
+        for (const L of lines.values()) {
+            const isP = C.group(L.cmd[0]) === "PARAM";
+            const listEng = isP ? L.eng : L.engs.size === 1 ? [...L.engs][0] : null;
+            const ents = C.entries(listEng);
+            const s2 = h("select", { onchange: ev => cmdKind(L, ev.target.value ? ents.find(z => z.id === ev.target.value) : null) });
+            s2.append(h("option", { value: "" }, "NO COMMAND"));
+            const groups = new Map();
+            for (const en of ents) { if (!groups.has(en.group)) groups.set(en.group, h("optgroup", { label: en.group })); groups.get(en.group).append(h("option", { value: en.id, selected: L.e && L.e.id === en.id }, en.name)); }
+            if (!L.e) s2.append(h("option", { value: "?", selected: true }, C.text(L.cmd) + " (UNKNOWN HERE)"));
+            for (const g of groups.values()) s2.append(g);
+            const hasV = !L.e || L.e.digits !== 0, sub = L.e && L.e.sub != null, lo = L.e ? (sub ? 0 : L.e.min || 0) : 0, hi = L.e ? (sub ? 15 : L.e.max !== undefined ? L.e.max : 255) : 255;
+            const fmt = v => sub || (L.e && L.e.digits === 1) ? v.toString(16).toUpperCase() : H2(v);
+            const num = h("input", { type: "text", value: hasV ? (L.lo === L.hi ? fmt(L.lo) : "") : "", placeholder: hasV ? span(L.lo, L.hi, fmt) : "", disabled: !hasV,
+                maxLength: 2, title: "SETS EVERY CELL'S VALUE (HEX)", style: "width:100%;font-family:var(--mono)" });
+            num.addEventListener("change", () => { const v = parseInt(num.value, 16); if (!isNaN(v)) cmdSet(L, v); });
+            const row = h("div", { class: "cmdrow blk" }, s2, num, h("span", { class: "dim mono" }, L.n + " OF " + all.length),
+                h("div", { class: "words" }, L.e ? (L.lo === L.hi ? C.words(L.cmd, L.eng) : L.e.name + " " + span(L.lo, L.hi, fmt)) + (isP ? " · " + L.eng : "") : C.words(L.cmd, L.eng)));
+            cbox.append(row);
+            if (hasV && !CHOICE(L.cmd[0])) cbox.append(h("div", { class: "octrow" }, ...vbtns(k => cmdShift(L, k, lo, hi), sub || (L.e && L.e.digits === 1) ? 4 : 16)));
+        }
+        /* + COMMAND: into every cell with a note (a parameter: the cells of its engine) */
+        const add = h("select", { disabled: !notes.length, onchange: ev => { const [eng, id] = ev.target.value.split("|"); if (id) cmdAdd(eng || null, id, notes); } });
+        add.append(h("option", { value: "" }, "+ COMMAND"));
+        const ag = new Map();
+        for (const en of C.entries(null)) { if (!ag.has(en.group)) ag.set(en.group, h("optgroup", { label: en.group })); ag.get(en.group).append(h("option", { value: "|" + en.id }, en.name)); }
+        for (const g of ag.values()) add.append(g);
+        for (const eng of engs) if (eng && C.PARAMS[eng]) {
+            const g = h("optgroup", { label: "THE INSTRUMENT'S PARAMETERS · " + eng });
+            for (const en of C.entries(eng)) if (C.group(en.code) === "PARAM") g.append(h("option", { value: eng + "|" + en.id }, en.name));
+            add.append(g);
+        }
+        cbox.append(h("div", { class: "cmdrow" }, add));
+        insp.append(cbox, h("button", { class: "btn small danger", onclick: doClear }, "CLEAR THE BLOCK"),
+            h("p", { class: "hint" }, "THE BLOCK: − + MOVE EVERY VALUE, KEEPING THEIR DIFFERENCES (TO THE FIRST AT A LIMIT) · THE SLIDER AND THE FIELDS SET THEM ALL TO ONE · A KEY MOVES THE NOTES (ONE NOTE: WRITES IT IN EVERY CELL WITH A NOTE)"));
+    }
+    /* the cells holding a line's command, and where in each */
+    function holders(L, cells) {
+        const s = rect(), out = [];
+        for (let r = s.r0; r <= s.r1; r++) for (let tt = s.t0; tt <= s.t1; tt++) {
+            const x = cells.get(key(r, tt));
+            if (!x || !x.cmds) continue;
+            const eng = C.engineName(engineAt(r, tt)), k = x.cmds.findIndex(c => lineKey(c, eng) === L.lk);
+            if (k >= 0) out.push({ r, t: tt, k, eng });
+        }
+        return out;
+    }
+    function cmdKind(L, en) {
+        let has = 0;
+        mutate(cells => {
+            for (const h1 of holders(L, cells)) {
+                const c = editCell(cells, h1.r, h1.t);
+                if (!en) { c.cmds.splice(h1.k, 1); continue; }
+                const nk = lineKey(C.make(en, 0), h1.eng);
+                if (c.cmds.some((x, i) => i !== h1.k && lineKey(x, h1.eng) === nk)) { has++; continue; }
+                const old = c.cmds[h1.k], oe = C.entryOf(old, h1.eng);
+                c.cmds[h1.k] = C.make(en, oe ? C.valueOf(oe, old) : old[1]);
+            }
+        }, en ? "COMMANDS: " + en.name : "COMMANDS REMOVED");
+        said(0, has);
+    }
+    function cmdSet(L, v) {
+        mutate(cells => {
+            for (const h1 of holders(L, cells)) {
+                const c = editCell(cells, h1.r, h1.t), e = C.entryOf(c.cmds[h1.k], h1.eng);
+                c.cmds[h1.k] = e ? C.make(e, v) : [c.cmds[h1.k][0], clamp(v, 0, 255)];
+            }
+        }, "EVERY VALUE " + H2(v));
+    }
+    function cmdShift(L, d, lo, hi) {
+        const find = (x, r, tt) => { if (!x.cmds) return null; const eng = C.engineName(engineAt(r, tt)), c = x.cmds.find(y => lineKey(y, eng) === L.lk); return c ? { c, e: C.entryOf(c, eng) } : null; };
+        shiftLine(d, (o, r, tt) => { const f = find(o, r, tt); return f ? C.valueOf(f.e, f.c) : null; },
+            (c, v, r, tt) => { const eng = C.engineName(engineAt(r, tt)), k = c.cmds.findIndex(y => lineKey(y, eng) === L.lk); if (k >= 0) { const e = C.entryOf(c.cmds[k], eng); c.cmds[k] = e ? C.make(e, v) : [c.cmds[k][0], v]; } },
+            lo, hi, "VALUES " + (d > 0 ? "+" : "−") + Math.abs(d));
+    }
+    function cmdAdd(eng, id, notes) {
+        let full = 0, has = 0, n = 0;
+        mutate(cells => {
+            for (const c0 of notes) {
+                const ce = C.engineName(engineAt(c0.r, c0.t));
+                if (eng && ce !== eng) continue;
+                const en = C.entries(eng || ce).find(z => z.id === id);
+                if (!en) continue;
+                const cmd = C.make(en, 0), c = editCell(cells, c0.r, c0.t), nk = lineKey(cmd, ce);
+                if (c.cmds.some(x => lineKey(x, ce) === nk)) { has++; continue; }
+                if (c.cmds.length >= 4) { full++; continue; }
+                c.cmds.push(cmd); n++;
+            }
+        }, "COMMAND ADDED TO " + U.plural(n, "CELL"));
+        said(full, has);
+    }
+    /* the instrument into the cursor's cell, or into the cells given (the block's with a note) */
+    function setIns(v, targets) {
+        const at = targets || [{ r: pv.cur.r, t: pv.cur.t }];
         if (v === "?") return;
-        if (!v) { mutate(cells => { editCell(cells, r, tt).ins = -1; }, "NO INSTRUMENT"); return; }
+        if (!v) { mutate(cells => { for (const c of at) editCell(cells, c.r, c.t).ins = -1; }, "NO INSTRUMENT"); return; }
         const [ck, s] = v.split("|"), c = carts().find(z => z.key === ck);
         if (!c) return;
         const n = numFor(c), link = Object.assign({}, api.draft.link, { [M.lk("c", n)]: c.key[0] === "B" && !c.item ? M.BUILTIN : c.key });
         pv.ins = { n, s: +s };
         const cells = new Map(p.cells);
-        editCell(cells, r, tt).ins = n << 8 | +s;
+        for (const c of at) editCell(cells, c.r, c.t).ins = n << 8 | +s;
         p = Object.assign({}, p, { cells });
         commit("INSTRUMENT " + c.label + ":" + H2(+s), link);
     }
@@ -308,11 +496,7 @@ ED.tabs.kinds.pattern = function (t, api) {
         })), "PASTED");
     }
     function doClear() { const s = rect(); mutate(cells => { for (let r = s.r0; r <= s.r1; r++) for (let tt = s.t0; tt <= s.t1; tt++) cells.delete(key(r, tt)); }, "CLEARED"); }
-    function transpose(k) {
-        const s = rect();
-        mutate(cells => { for (let r = s.r0; r <= s.r1; r++) for (let tt = s.t0; tt <= s.t1; tt++) { const x = cells.get(key(r, tt)); if (x && x.note >= 12) editCell(cells, r, tt).note = clamp(x.note + k, 12, 127); } },
-            "TRANSPOSED " + (k > 0 ? "+" : "") + k);
-    }
+    function transpose(k) { shiftNotes(k); }
     function shiftRows(dir) {
         const s = rect();
         mutate(cells => {
@@ -345,7 +529,7 @@ ED.tabs.kinds.pattern = function (t, api) {
         const el = document.elementFromPoint(e.clientX, e.clientY), c = el && el.closest(".pc");
         if (c && grid.contains(c)) { const q = { r: +c.dataset.r, t: +c.dataset.t }; if (q.r !== pv.b.r || q.t !== pv.b.t) { pv.b = q; paintSel(); } }
     });
-    grid.addEventListener("pointerup", () => { dragging = false; });
+    grid.addEventListener("pointerup", () => { if (dragging) drawInsp(); dragging = false; });   /* (a block dragged: its panel) */
     grid.addEventListener("keydown", e => {
         const k = e.key;
         let { r, t: tt } = pv.cur;
@@ -378,7 +562,7 @@ function piano(oct, onNote, lit, onUp) {
     whites.forEach(n => box.append(h("div", { class: "w" + (lit === n ? " on" : ""), "data-n": n }, n % 12 === 0 ? h("span", null, "C" + (Math.floor(n / 12) - 1)) : null)));
     blacks.forEach(n => { const wi = whites.filter(w => w < n).length; box.append(h("div", { class: "b" + (lit === n ? " on" : ""), "data-n": n, style: { left: `calc(${wi * ww}% - ${ww * 0.3}%)`, width: ww * 0.6 + "%" } })); });
     let down = null;
-    box.addEventListener("pointerdown", e => { const k = e.target.closest("[data-n]"); if (k) { e.preventDefault(); down = +k.dataset.n; k.classList.add("on"); onNote(down); } });
+    box.addEventListener("pointerdown", e => { const k = e.target.closest("[data-n]"); if (k) { e.preventDefault(); down = +k.dataset.n; k.classList.add("on"); onNote(down, e); } });
     const up = () => { if (down == null) return; const k = box.querySelector(`[data-n="${down}"]`); if (k && lit !== down) k.classList.remove("on"); if (onUp) onUp(down); down = null; };
     box.addEventListener("pointerup", up);
     box.addEventListener("pointerleave", up);

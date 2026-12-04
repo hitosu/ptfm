@@ -286,7 +286,7 @@ static void patch_set(juno_voice_t *v, const uint8_t *p)
     v->logfreq = 50857777 + v->note * 1398101 + ((p[16] & 4) ? (1 << 24) : (p[16] & 2) ? 0 : -(1 << 24));
 }
 
-void juno_note_on(juno_voice_t *v, const uint8_t *p, int note, int32_t level_q12)
+PLAT_COLD void juno_note_on(juno_voice_t *v, const uint8_t *p, int note, int32_t level_q12)   /* (once a note) */
 {
     int busy = juno_busy(v), res = p[6];
     v->gain_q12 = level_q12;

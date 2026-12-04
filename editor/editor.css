@@ -343,6 +343,8 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 16px; background: v
 .insp .grp { margin-bottom: 14px; }
 .insp select { width: 100%; }
 .cmdrow { display: grid; grid-template-columns: 1fr 66px; gap: 6px; margin-bottom: 4px; align-items: center; }
+.cmdrow.blk { grid-template-columns: minmax(0, 1fr) 76px auto; }   /* (a block's: what it is, its value or range, how many cells) */
+.cmdrow.blk > * { min-width: 0; }
 /* LOOPS' notes across: the rows left to right, each lane three lines (notes, volumes, commands) */
 .hgrid { overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; }
 .hrow { display: flex; width: max-content; min-width: 100%; }

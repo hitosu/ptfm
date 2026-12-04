@@ -370,7 +370,7 @@ static int loop_room(const samp_voice_t *v)
     return v->s.loop != SAMP_LOOP_OFF && loop_end_of(&v->s) > v->s.loop_start + 1 && v->s.loop_start >= 0;
 }
 
-void samp_note_on(samp_voice_t *v, const samp_t *s, int note, int32_t offset)
+PLAT_COLD void samp_note_on(samp_voice_t *v, const samp_t *s, int note, int32_t offset)   /* (once a note) */
 {
     v->s = *s;
     samp_prep(&v->s);
@@ -395,7 +395,7 @@ void samp_note_on(samp_voice_t *v, const samp_t *s, int note, int32_t offset)
     env_stage(v, 0);
 }
 
-void samp_note_off(samp_voice_t *v)
+PLAT_COLD void samp_note_off(samp_voice_t *v)
 {
     if (v->on && v->down) {              /* (MSFA's keydown(false): to L4 from where it is) */
         v->down = 0;

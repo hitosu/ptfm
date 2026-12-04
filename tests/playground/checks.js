@@ -1369,6 +1369,67 @@ module.exports = async t => {
         M.state.patterns[np] = null;
         Object.assign(U.editor, was); U.pattern = was.pattern;
     }
+    /* EDIT on a marked block (specs/ui/screens/editor.md#edit-on-a-block): the FM-1's ui3 test_editor_block_edit's twin */
+    {
+        const np = M.state.patterns.indexOf(null), q = M.state.patterns[np] = M.newPattern(np, 2, 32);
+        const mk = (note, vol, cmds) => Object.assign(M.newCell(note, null, vol), { cmds: cmds || [] });
+        q.cells[0] = mk(60, 0x40); q.cells[16] = mk(M.OFF, null); q.cells[32] = mk(64, 0x60, [{ c: 0x0A, v: 0x10 }]);
+        q.cells[48] = mk(null, null, [{ c: 0x0A, v: 0x08 }]); q.cells[1] = mk(67, null);
+        const was = { pattern: U.pattern, row: U.editor.row, track: U.editor.track, slot: U.editor.slot, view: U.editor.view, left: U.editor.left };
+        const cx = (r, t) => M.pattern(np).cells[r * 16 + t] || M.newCell(null, null, null), ft = () => U.screen.footer()[0];
+        const mark = (r1, t1) => { Object.assign(U.editor, { row: r1, track: t1, block: { r0: 0, r1, t0: 0, t1 }, anchor: { row: 0, track: 0 }, marking: false }); };
+        U.pattern = np; Object.assign(U.editor, { slot: 1, view: 8, left: 0 });
+        mark(3, 1);
+        await t.tap("EDIT");
+        ok(ft() === "3 OF 8 CELLS", "block EDIT: the note editor on the block, NOTE: 3 OF 8 CELLS (" + ft() + ")");
+        const m = U.midi(U.WHITE[5]);
+        await t.key(U.WHITE[5]);
+        ok(cx(0, 0).note === m && cx(2, 0).note === m + 4 && cx(0, 1).note === m + 7 && cx(1, 0).note === M.OFF,
+           "block: a key moves the notes, the first (row 00, track 00) onto the key's; the note off stays");
+        await t.key(U.WHITE[0]);
+        await t.turn("SELECT", 2);
+        ok(ft() === "3 OF 8 CELLS", "block VOLUME: the cells with a note or a volume");
+        await t.turn("K1", 1); await t.turn("K2", 1);
+        ok(cx(0, 0).vol === 0x51 && cx(2, 0).vol === 0x71 && cx(0, 1).vol == null, "block VOLUME: K1, K2 shift the volumes there (51, 71), none given");
+        await t.turn("K2", 1);
+        ok(cx(0, 0).vol === 0x5F && cx(2, 0).vol === 0x7F, "block VOLUME: a shift stops where the first meets the limit (5F, 7F)");
+        await t.turn("K1", 1);
+        ok(cx(0, 0).vol === 0x5F && U.toastNow() === "AT THE TOP", "block VOLUME: at the limit, AT THE TOP, nothing moves");
+        await t.turn("K3", -1);
+        ok(cx(0, 0).vol === 0x5F && cx(2, 0).vol === 0x5F && cx(0, 1).vol === 0x5F && cx(1, 0).vol == null,
+           "block VOLUME: K3 down sets every one to the lowest (5F), the note's cells too, not the note off's");
+        await t.turn("SELECT", -1); await t.turn("K1", 1);
+        ok(cx(0, 0).inst != null && cx(0, 0).inst === cx(2, 0).inst && cx(0, 0).inst === cx(0, 1).inst && cx(1, 0).inst == null && cx(3, 0).inst == null,
+           "block INSTR: the instrument goes into the cells with a note only");
+        await t.turn("SELECT", 2);
+        ok(ft() === "2 OF 8 CELLS", "block CMD 1: the cells holding it, 2 OF 8 CELLS");
+        t.shot("ui3_editor_block_cmd");                  /* (the firmware's of the same name: run_ui3.sh compares them) */
+        const b0 = cx(2, 0).cmds[0].v, e0 = cx(3, 0).cmds[0].v;
+        await t.turn("ALGORITHM", 1); await t.turn("K1", 1);
+        ok(cx(2, 0).cmds[0].v !== b0 && cx(2, 0).cmds[0].v - b0 === cx(3, 0).cmds[0].v - e0, "block CMD 1: K1 shifts its value in both cells alike");
+        await t.turn("ALGORITHM", -1); await t.turn("SELECT", 1); await t.turn("K1", 1);
+        ok(cx(0, 0).cmds.length === 1 && cx(0, 0).cmds[0].c === 0x00 && cx(2, 0).cmds.length === 2 && cx(3, 0).cmds.length === 1,
+           "block + COMMAND: a new one (ARPEGGIO) in the cells with a note");
+        await t.turn("K1", -1);
+        ok(cx(0, 0).cmds.length === 0 && cx(2, 0).cmds.length === 1 && cx(2, 0).cmds[0].c === 0x0A, "block: a line turned to none removes it from every cell");
+        await t.tap("SEL");
+        ok(!t.top() && / OF 8 CELLS$/.test(ft()), "block: SEL does nothing");
+        await t.tap("LFO");
+        ok(M.pattern(np).cells.slice(0, 64).every((c, i) => !c || i % 16 > 1), "block: LFO clears it");
+        await t.tap("HOME");
+        ok(cx(0, 0).note === 60 && cx(0, 0).vol === 0x40 && cx(0, 0).inst == null && cx(3, 0).cmds.length === 1 && cx(3, 0).cmds[0].v === 0x08,
+           "block: HOME drops every change since EDIT");
+        mark(3, 1);
+        await t.tap("EDIT"); await t.turn("K1", 1); await t.tap("EDIT");
+        ok(cx(0, 0).note === 61 && cx(0, 1).note === 68, "block: K1 on NOTE a semitone up; EDIT keeps it");
+        Object.assign(U.editor, { row: 0, track: 0, block: { r0: 0, r1: 0, t0: 0, t1: 0 } });
+        await t.tap("EDIT"); await t.key(U.WHITE[3]);
+        ok(!/CELLS/.test(ft()) && cx(0, 0).note === U.midi(U.WHITE[3]) && cx(0, 1).note === 68,
+           "a block of one cell: the cell's own note editor (a key: its note alone)");
+        await t.tap("EDIT");
+        Object.assign(U.editor, was, { block: null, anchor: null }); U.pattern = was.pattern;
+        M.state.patterns[np] = null;
+    }
     await toFx();
     for (let i = 0; i < 3 && U.screen.sub() !== "EDIT"; i++) await t.tap("SEQ");      /* the EDIT page */
     await t.turn("SELECT", -20);

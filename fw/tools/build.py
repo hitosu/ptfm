@@ -80,7 +80,9 @@ CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-fu
 APP_EXTRA = ["-fdata-sections"]
 # sound files whose code is the main loop's but for seldom work (LOOPS' source hooks: a song's or a pattern's start),
 # built -Oz as a whole
-OZ_FILES = ("core/play/live.c", "core/play/dj.c", "core/play/loops.c")
+OZ_FILES = ("core/play/live.c", "core/play/dj.c", "core/play/loops.c",
+            "core/play/ibxm/ibxm.c",   # IBXM's replay: a tick's, a row's and a seek's work, none per sample or block
+            "core/play/rec.c")         # the record readers: a note's, a row's and the UI's calls, none per block
 HOT = ("core/eng/", "core/play/", "core/fx/")       # the sound's code: -O2
 COLD = '-DPLAT_COLD=__attribute__((minsize,noinline))'   # (but what it runs seldom, marked: built for size, never
                                                           # inlined into what runs often; core/plat.h)

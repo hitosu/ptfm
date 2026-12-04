@@ -143,6 +143,23 @@ the next group of commands (each command is explained <a href="#editor-commands"
 <li>The <kbd>KEYS</kbd> change the note; <kbd>LFO</kbd> clears the cell.</li>
 <li><kbd>EDIT</kbd> closes it keeping the changes; <kbd>HOME</kbd> drops them.</li>
 </ul>
+<p><b>On a block:</b> <kbd>EDIT</kbd> inside a marked block (<a href="#editor-blocks">below</a>) opens the note editor on
+all its cells at once. Each line shows one value or a range (<b>C-4 TO G-4</b>; INSTR <b>MIXED</b> when the notes play
+different sounds), and the footer how many cells the line reaches (<b>3 OF 8 CELLS</b>). A change goes only where it
+means something: NOTE and INSTR into the cells with a note, VOLUME into those with a volume (K3 and K4: with a note
+too), a command's line into the cells that hold it, <b>+ COMMAND</b> into the cells with a note.</p>
+<ul>
+<li><kbd>K1</kbd> and <kbd>K2</kbd> shift every value by the same steps, keeping their differences; they stop when the
+first one reaches its limit (<samp class="msg">AT THE TOP</samp>, <samp class="msg">AT THE BOTTOM</samp>), so nothing is
+lost.</li>
+<li><kbd>K3</kbd> and <kbd>K4</kbd> set them all to one: the first turn to the highest (up) or the lowest (down), then on
+from there; VOLUME past 7F removes the volumes.</li>
+<li>A key moves the notes so that the block's first note becomes the key's, the others following.</li>
+<li>A cell that would hold the same command twice, or a fifth, is left out
+(<samp class="msg" data-t="CELLS LEFT OUT: #">CELLS LEFT OUT: 2</samp>).</li>
+<li><kbd>LFO</kbd> clears the block; <kbd>EDIT</kbd> keeps the changes, <kbd>HOME</kbd> drops them. A block of one cell
+opens that cell's own note editor.</li>
+</ul>
 </section>
 
 <section class="topic" id="editor-takes">
@@ -192,6 +209,8 @@ the cursor. Or hold <kbd>SEL</kbd> and turn them.</li>
 <samp class="msg">NOTHING COPIED</samp>.</dd>
 <dt>PASTE MIX</dt><dd>Pastes into empty cells only.</dd>
 <dt>CLEAR</dt><dd>Empties the block.</dd>
+<dt>EDIT</dt><dd>Not in the menu: <kbd>EDIT</kbd> inside the block edits all its cells at once in the note editor
+(<a href="#editor-note-editor">above</a>).</dd>
 <dt>MOVE, SWAP</dt><dd>Carry the block with the cursor; SEL puts it down. MOVE leaves its old place empty, SWAP puts
 what was there in its place; HOME cancels (<samp class="msg">CANCELLED</samp>).</dd>
 <dt>INSERT ROW, DELETE ROW</dt><dd>Under ROWS. INSERT ROW puts an empty row at the cursor's row, the rows below moving
@@ -416,10 +435,11 @@ off.</td></tr>
 cursor.</td></tr>
 <tr><td><kbd>K2</kbd></td><td>The command (slide, accent ...). In the note editor: big steps.</td></tr>
 <tr><td><kbd>K3</kbd> <kbd>K4</kbd></td><td>Its two digits, or the volume; in *, = and #, K3 picks which, K4 sets
-it.</td></tr>
+it. In the note editor on a block: set every value to one.</td></tr>
 <tr><td><kbd>K1</kbd> <kbd>K2</kbd> <kbd>K3</kbd> <kbd>K4</kbd></td><td>Never move the cursor.</td></tr>
 <tr><td><kbd>LFO</kbd></td><td>Clear the cell (and move on); on an empty cell, a note off.</td></tr>
-<tr><td><kbd>EDIT</kbd></td><td>The note editor; in it, done (it says each command in words).</td></tr>
+<tr><td><kbd>EDIT</kbd></td><td>The note editor (inside a marked block: on all its cells); in it, done (it says each
+command in words).</td></tr>
 <tr><td><kbd>HOME</kbd></td><td>Close what is open (the note editor dropping its changes, a carried block, a mark);
 entered from another screen, back there.</td></tr>
 <tr><td><kbd>GLO</kbd></td><td>The pattern's properties: tracks, rows, edit step.</td></tr>

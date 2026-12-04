@@ -179,7 +179,8 @@ pattern's knobs; SEL a tap, not a held combination (2026-10-09):
   two parts. The part at the cursor is drawn white, its line's name too.
 - **K1** changes the part at the cursor a step; **K2** in big steps: the note an octave, the
   instrument a cartridge, the volume and a value by 16, a command to the next group's first. K3 and K4
-  do nothing here; SEL held + a knob gives no big step (K2 does).
+  do nothing on a cell (on a block they set: [below](#edit-on-a-block)); SEL held + a knob gives no big
+  step (K2 does).
   - **NOTE:** none (`---`), a note off (`===`), then `C-0` ... `G-9`.
   - **INSTR:** `AS THE TRACK` (the cell names none), then every instrument, cartridge by cartridge.
   - **VOLUME:** `00`-`7F`; past `7F`, `AS THE INSTRUMENT`.
@@ -202,6 +203,46 @@ pattern's knobs; SEL a tap, not a held combination (2026-10-09):
   since EDIT as it was ([../controls.md](../controls.md#buttons-tap-hold-and-layers)). The grid's K1
   then picks the line the note editor was on (VOLUME, or that command); opening it starts on K1's.
 - **The footer's right side** says the field at the cursor in words (`!08 TAPE STOP 8 ROWS`).
+
+## EDIT on a block
+
+EDIT with a block marked ([SEL: blocks](#sel-blocks)) opens the note editor on all its cells at once; a
+block of one cell opens that cell's own. Every line shows what the block holds, and a change reaches only
+the cells it means something in. The block stays marked after.
+
+- **The lines:** NOTE, INSTR, VOLUME, then one line for each command the block holds, by what it is (the
+  code; a parameter `*` with its track's engine, so a DX7's and a TB-303's are two lines; `E` and `X` by
+  their sub-command), at most 12, then `+ COMMAND`. Each shows one value or a range, lowest to highest
+  (`C-4 TO G-4`, `40 TO 60`, `08 TO 10`); INSTR `MIXED` when the cells with a note name different ones,
+  else the first one's. A block longer than the screen's 7 lines scrolls with the cursor. The where line
+  reads `BLOCK 4 X 2  ROWS 00-03  TRACKS 00-01` (rows × tracks).
+- **What each line reaches:**
+
+| Line | The cells changed |
+|---|---|
+| NOTE, the keys | those with a note (not a note off) |
+| INSTR | those with a note |
+| VOLUME | K1 / K2: those with a volume; K3 / K4: those with a note or a volume |
+| a command's value, what it is | those holding that command; a parameter of another engine is left |
+| `+ COMMAND` | those with a note, on the cursor's track's engine for a parameter |
+
+  A cell that would hold the same command twice, or a fifth, is left out: `CELLS LEFT OUT: 2`.
+- **K1 / K2 shift** every value by the same steps (K2 the big ones: an octave, 16), keeping their
+  differences, and stop where the first meets its limit (NOTE `C-1`-`G-9`, VOLUME `00`-`7F`, a
+  command's range): `AT THE TOP`, `AT THE BOTTOM`; nothing is lost. **K3 / K4 set** them all to one:
+  the first turn takes all to the highest (up) or the lowest (down), then on by a step (K4 a big step);
+  VOLUME past `7F` removes them (as the instrument). On a line holding one value both pairs do the same.
+  INSTR and what a command is have no order to keep: K1 / K2 and K3 / K4 alike step them as in a cell, and
+  a command turned to `NO COMMAND` goes from every cell holding it. AN EFFECT ON / OFF's value (which
+  effect) is set, never shifted.
+- **A key** moves the notes so the block's first note (rows down, then tracks across) becomes the key's,
+  the others keeping their distance, within `C-1`-`G-9`; it sounds.
+- **ALGORITHM** across a command line's two parts; **SEL** does nothing (the block is what is edited; SEL
+  dark); **LFO** clears the block.
+- **EDIT** closes it keeping the changes, **HOME** dropping them; every change is one edit.
+- **The footer's right side:** how many of the block's cells the cursor's line reaches (`3 OF 8 CELLS`).
+- **The knobs line:** on NOTE, VOLUME and a value `K1 SHIFT  K2 OCTAVE  K3 SET  K4 OCTAVE` (`BY 16`); on
+  INSTR and what a command is `K1 STEP  K2 CARTRIDGE` (`NEXT GROUP`).
 
 ## GLO: the pattern's properties
 
@@ -313,6 +354,7 @@ opened in the EDITOR by any of the ways above, NEW PATTERN, LOAD A PATTERN), a q
 - **The clipboard** holds 2 KB of cells, packed as a pattern's tracks are (each track's stream with its end
   byte, [../../files/patterns.md](../../files/patterns.md)), and stays across patterns until power-off. A bigger
   block is neither copied nor cut (`BLOCK TOO BIG TO COPY`), and the clipboard is left empty.
+- **EDIT** inside the block: the note editor on all its cells ([EDIT on a block](#edit-on-a-block)).
 - **HOME** drops the mark.
 - **The pipette, TAKE ITS INSTRUMENT** (nothing marked; **ENV held** past the hold delay as a shortcut):
   the cursor's cell's instrument becomes the current one, the one the keys play and write and PRESETS
@@ -609,6 +651,26 @@ what the cell does not hold (`---`, `AS THE TRACK`, `AS THE INSTRUMENT`, `+ COMM
 volume brown; the commands light blue; the part at the cursor white; the cursor's line's lines dark
 grey; the knobs' names yellow, their words light grey.
 
+### The note editor on a block
+
+```
+EDITOR 9A 2/3                    > | |||
+BLOCK 4 X 2  ROWS 00-03  TRACKS 00-01      where: T, cyan
+NOTE   C-4 TO G-4
+INSTR  MIXED                               light grey; one: its name in its colour
+VOLUME 40 TO 60
+-----------------------------------------
+CMD 1  VOLUME SLIDE            08 TO 10    the value: one, or a range
+-----------------------------------------
+CMD 2  + COMMAND
+K1 SHIFT  K2 BY 16  K3 SET  K4 BY 16       on INSTR and what a command is: K1 STEP  K2 ...
+0A:00 CLASSIC               2 OF 8 CELLS
+```
+
+As the note editor's, but the where line, the lines (NOTE, INSTR, VOLUME, one a command line, `+ COMMAND`:
+the screen's 7 scrolled to keep the cursor's in sight), and NOTE's `---` when no cell has a note. A
+range is `LOW TO HIGH`: notes by name, values in hex (`8 TO A` for one digit). No volume share.
+
 ### Recording
 
 - **The count-in, and an armed take:** the count-in's box over the grid
@@ -764,6 +826,7 @@ BACK, INSERT ROW, DELETE ROW; `BLOCK 4 X 1 > TRANSFORM` with BACK, TRANSPOSE, IN
 | `VOLUME 68` | K1 on the volume; `VOLUME ..` (dim) when the cell has none |
 | `A04 VOLUME -4` | K1 on a command: its 3 characters, then its words |
 | `CMD 2 EMPTY` | K1 on a slot with no command (dim) |
+| `3 OF 8 CELLS` | the note editor on a block: the cells the cursor's line reaches, of the block's |
 
 ### Knob readouts
 
@@ -892,6 +955,8 @@ In the header, for 2 s ([../frame.md](../frame.md#the-header)).
 | `K1: TRANSPOSE, SEL: DONE` | TRANSPOSE |
 | `TRANSPOSED +02` | SEL ending TRANSPOSE |
 | `REVERTED` | REVERT, after its question |
+| `AT THE TOP`, `AT THE BOTTOM` | K1 / K2 on a block's line whose first value is at its limit |
+| `CELLS LEFT OUT: 2` | a block's command change: cells that would hold it twice, or five |
 | `ALL 240 PATTERNS USED` | NEW or CLONE in the list with no free number (`00`-`EF`) |
 | `PATTERN 13 MADE` | NEW in the list |
 | `12 CLONED TO 13` | CLONE in the list |
@@ -988,7 +1053,7 @@ FOOTER RIGHT: THE COMMAND, IN WORDS
 ```
 
 ```
-THE NOTE EDITOR: {EDIT} ON A CELL
+THE NOTE EDITOR: {EDIT} ON A CELL OR BLOCK
 ON SCREEN: THE CELL, A FIELD A LINE
   NOTE, INSTR (ITS SOUND), VOLUME,
   CMD 1 TO 4
@@ -1004,6 +1069,7 @@ ON SCREEN: THE CELL, A FIELD A LINE
 {LFO}: CLEAR THE CELL
 FOOTER: THE FIELD, IN WORDS
 {EDIT}: DONE, {HOME}: DROP THE CHANGES
+ON A BLOCK: {K1}, {K2} SHIFT, {K3}, {K4} SET
 ```
 
 ```

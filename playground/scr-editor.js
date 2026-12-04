@@ -11,7 +11,7 @@
     const D = PTFM.draw, F = D.F, M = PTFM.model, U = PTFM.ui, B = U.B, E = U.E, P = PTFM.player, C = PTFM.cmds;
     const Y0 = U.BODY_Y;
     const ed = { view: 8, row: 0, track: 0, left: 0, rec: false, noteEd: false, sess: null, anchor: null, block: null, marking: false, float: null, slot: 1,
-                 transpose: 0, tmode: false, arp: false, held: {}, chordRow: null, takeRow: 0 };
+                 transpose: 0, tmode: false, arp: false, held: {}, chordRow: null, takeRow: 0, bl: null };
     U.editor = ed;
     let clip = null, playHoldO = null;
 
@@ -575,21 +575,25 @@
     function nfOpen() {
         const line = ed.slot === 0 ? L_VOL : L_CMD + ed.slot - 1;
         ed.nf = { line, want: line, part: 0, cells: false };
+        ed.bl = null;
         nfClamp();
     }
     function nfClose() {                                /* the grid's K1 follows the line left on */
-        if (ed.nf.line === L_VOL) ed.slot = 0;
+        if (ed.bl) ed.bl = null;                         /* (the block stays marked; its lines are not the grid's slots) */
+        else if (ed.nf.line === L_VOL) ed.slot = 0;
         else if (ed.nf.line >= L_CMD) ed.slot = ed.nf.line - L_CMD + 1;
         ed.noteEd = false;
         clampSlot();
     }
     function nfClamp() {
+        if (ed.bl) { blkClamp(); return; }
         const c = nfCell(), n = c ? c.cmds.length : 0;
         ed.nf.line = U.clamp(ed.nf.line, 0, Math.min(LINES - 1, L_CMD + n));      /* down to the first empty command */
         if (ed.nf.part >= partsOf(nfCmd()) || ed.nf.line < L_CMD) ed.nf.part = 0;
     }
     /* K1 (big false) or K2 (big true) on the part at the cursor */
     function nfKnob(s, big) {
+        if (ed.bl) { blkKnob(s, big, false); return; }
         const r = ed.row, t = ed.track, old = nfCell(), engine = engineAt(r, t), d = s;    /* s: clicks, signed */
         const c = old ? M.copyCell(old) : M.newCell(null, null, null);
         const l = ed.nf.line;
@@ -659,9 +663,11 @@
             ed.nf.line = ed.nf.want;
             nfClamp();
         } else if (e === E.SELECT) { ed.nf.line += s; nfClamp(); ed.nf.want = ed.nf.line; }
+        else if (ed.bl) { const L = blkLine(bscan()); ed.nf.part = U.clamp(ed.nf.part + Math.sign(s), 0, L ? partsOf(L.x) - 1 : 0); }
         else { ed.nf.part = U.clamp(ed.nf.part + Math.sign(s), 0, partsOf(nfCmd()) - 1); nfClamp(); }
     }
     function drawNoteEditor() {
+        if (ed.bl) return blkDraw();
         const c = nfCell() || M.newCell(null, null, null), engine = engineAt(ed.row, ed.track), nf = ed.nf;
         const ref = c.inst != null ? c.inst : M.trackInst(pat(), ed.row, ed.track);
         const col = ref != null && M.inst(ref) ? M.instCol(ref) : D.LGREY;
@@ -691,8 +697,224 @@
                               : [["K1", "STEP"], ["K2", bigName()], ["SEL", "CELLS"]];
         D.runs(0, Y0 + 16 + LINES * 24 + 2, F.T, hint.flatMap(([a, w], i) => [[a, D.YELLOW], [" " + w + (i < hint.length - 1 ? "  " : ""), D.LGREY]]));
     }
+    /* ---- the note editor on a block (specs/ui/screens/editor.md#edit-on-a-block): EDIT in a marked block of two cells
+     * or more. Each line reaches only the cells it means something in: NOTE, INSTR and + COMMAND the cells with a note,
+     * VOLUME those with a note or a volume, a command's line (one for each command the block holds, by what it is: a
+     * parameter with its track's engine) those holding it. K1 / K2 shift every value by the same steps, stopping where the
+     * first meets a limit; K3 / K4 set them all to one. ed.bl is the block while it is open (the FM-1's scr_editor.c) */
+    const BL_MAX = 12;                                   /* (the command lines a block lists, at most) */
+    const noted = c => c && c.note != null && c.note !== M.OFF;
+    const cval = x => entryOf(x).digits === 1 ? x.v & 15 : x.v;
+    /* a command's line: its code, with its engine (a parameter) or its sub-command (E, X) */
+    const lkey = (x, engine) => x.c + ":" + (C.group(x.c) === "PARAM" ? engine : x.c === 0x0E || x.c === 0x21 ? x.v >> 4 : "");
+    const cmdAt = (c, k, engine) => c.cmds.findIndex(x => lkey(x, engine) === k);
+    const blTracks = () => Math.min(ed.bl.t1, pat().tracks - 1);
+    /* the block read rows down, tracks across: what each line shows */
+    function bscan() {
+        const s = { cells: 0, notes: 0, nLo: 0, nHi: 0, nFirst: 0, ins: null, mixed: false, vcells: 0, vols: 0, vLo: 0, vHi: 0, l: [] };
+        const b = ed.bl;
+        for (let r = b.r0; r <= b.r1; r++)
+            for (let t = b.t0; t <= blTracks(); t++) {
+                s.cells++;
+                const c = cellAt(r, t);
+                if (!c) continue;
+                const engine = engineAt(r, t), own = c.inst != null ? c.inst : null;
+                if (noted(c)) {
+                    if (!s.notes) { s.nFirst = c.note; s.ins = own; s.nLo = s.nHi = c.note; }
+                    else if (own !== s.ins) s.mixed = true;
+                    s.nLo = Math.min(s.nLo, c.note); s.nHi = Math.max(s.nHi, c.note);
+                    s.notes++;
+                }
+                if (noted(c) || c.vol != null) s.vcells++;
+                if (c.vol != null) { s.vLo = s.vols ? Math.min(s.vLo, c.vol) : c.vol; s.vHi = s.vols ? Math.max(s.vHi, c.vol) : c.vol; s.vols++; }
+                for (const x of c.cmds) {
+                    const k = lkey(x, engine);
+                    let L = s.l.find(q => q.k === k);
+                    if (!L) { if (s.l.length === BL_MAX) continue; L = { k, n: 0, lo: 0, hi: 0, engine, x: { c: x.c, v: x.v } }; s.l.push(L); }
+                    const v = cval(x);
+                    L.lo = L.n ? Math.min(L.lo, v) : v; L.hi = L.n ? Math.max(L.hi, v) : v; L.n++;
+                }
+            }
+        return s;
+    }
+    /* the line at the cursor's command, null on NOTE, INSTR, VOLUME and + COMMAND */
+    const blkLine = s => { const k = ed.nf.line - L_CMD; return k >= 0 && k < s.l.length ? s.l[k] : null; };
+    function blkClamp() {
+        const s = bscan();
+        ed.nf.line = U.clamp(ed.nf.line, 0, L_CMD + s.l.length);
+        const L = blkLine(s);
+        if (!L || ed.nf.part >= partsOf(L.x)) ed.nf.part = 0;
+    }
+    /* a value's limits as a command line's knobs move it */
+    function vlim(x, engine) {
+        const e = entryOf(x);
+        return [e.digits === 2 ? e.min || 0 : 0, e.digits === 1 ? 15 : e.digits === 2 ? 255 : C.max(x, engine)];
+    }
+    /* the instruments as INSTR turns them (the note editor's own steps): -1 / null as the track, then every used slot */
+    function instStep(ref, d, big) {
+        const refs = [null], insts = M.state.carts.filter(ca => ca.type !== "FAVORITES");
+        for (const ca of insts) ca.slots.forEach((sl, i) => { if (sl) refs.push(ca.id << 8 | i); });
+        let i = Math.max(0, refs.indexOf(ref));
+        if (big) {
+            const cart = ref == null ? null : ref >> 8, carts = insts.filter(ca => ca.slots.some(Boolean)).map(ca => ca.id);
+            const ci = U.clamp((cart == null ? -1 : carts.indexOf(cart)) + d, -1, carts.length - 1);
+            i = ci < 0 ? 0 : refs.findIndex(x => x != null && x >> 8 === carts[ci]);
+        } else i = U.clamp(i + d, 0, refs.length - 1);
+        return refs[i];
+    }
+    /* what a line is, turned: K1 d entries, K2 d groups (each at its first) */
+    function kindTurn(engine, x, d, big) {
+        const ks = kinds(engine);
+        let i = Math.max(0, ks.findIndex(q => sameKind(q, x)));
+        if (big) {
+            const first = j => { while (j > 0 && ks[j - 1].g === ks[j].g) j--; return j; };
+            for (let n = 0; n < Math.abs(d); n++) {
+                if (d > 0) { const j = ks.findIndex((q, m) => m > i && q.g !== ks[i].g); if (j >= 0) i = j; }
+                else { const f = first(i); i = f < i ? f : f > 0 ? first(f - 1) : 0; }
+            }
+        } else i = U.clamp(i + d, 0, ks.length - 1);
+        return ks[i];
+    }
+    /* a block's change, as one edit: each cell of the block made by op */
+    function blkDo(op) {
+        const p = pat(), b = ed.bl, cells = [];
+        let out = 0;
+        for (let r = b.r0; r <= b.r1; r++)
+            for (let t = b.t0; t <= blTracks(); t++) {
+                const old = cellAt(r, t);
+                if (!old) continue;
+                const c = M.copyCell(old), engine = engineAt(r, t);
+                out += op(c, engine) || 0;
+                cells.push([r * 16 + t, M.cellEmpty(c) ? null : c]);
+            }
+        if (!U.edit(() => { for (const [i, c] of cells) p.cells[i] = c; })) return;
+        if (out) U.toast("CELLS LEFT OUT: " + out);
+    }
+    /* a value line turned: K1 / K2 shift (shift) every value by d, stopping where the first meets lo or hi; K3 / K4
+     * (set), or one value held, set them all (put): the first turn to the highest (up) or the lowest (down), then on by
+     * d. none: where a line with no value starts (VOLUME past 7F: as the instrument, none removing them) */
+    function blkValue(shift, put, n, vlo, vhi, d, set, lo, hi, none) {
+        if (!set && n && vlo !== vhi) {
+            const v = U.clamp(d, lo - vlo, hi - vhi);
+            if (!v) { U.toast(d > 0 ? "AT THE TOP" : "AT THE BOTTOM"); return; }
+            blkDo((c, e) => shift(c, e, v));
+            return;
+        }
+        if (!n && none + d > hi) return;                 /* (nothing there, nothing to remove) */
+        const v = U.clamp(!n ? none + d : vlo !== vhi ? (d > 0 ? vhi : vlo) : vlo + d, lo, none > hi ? none : hi);
+        blkDo((c, e) => put(c, e, v));
+    }
+    function blkKnob(s, big, set) {
+        const st = bscan(), L = blkLine(st), l = ed.nf.line, engine = engineAt(ed.row, ed.track);
+        if (l === L_NOTE) {
+            if (st.notes) blkValue((c, e, v) => { if (noted(c)) c.note += v; }, (c, e, v) => { if (noted(c)) c.note = v; },
+                                   st.notes, st.nLo, st.nHi, s * (big ? 12 : 1), set, 12, 127, 127);
+        } else if (l === L_INST) {                      /* K3 / K4 as K1 / K2: an instrument has no order to keep */
+            if (!st.notes) return;
+            const v = instStep(st.ins, s, big);
+            blkDo(c => { if (noted(c)) c.inst = v; });
+        } else if (l === L_VOL) {
+            blkValue((c, e, v) => { if (c.vol != null) c.vol += v; },
+                     (c, e, v) => { if (noted(c) || c.vol != null) c.vol = v > 0x7F ? null : v; },
+                     st.vols, st.vLo, st.vHi, s * (big ? 16 : 1), set, 0, 0x7F, 0x80);
+        } else if (L && ed.nf.part) {                    /* a command's value; which effect (AN EFFECT ON / OFF) a choice */
+            const [lo, hi] = vlim(L.x, L.engine);
+            const val = (c, e, v, add) => {
+                const j = cmdAt(c, L.k, e);
+                if (j < 0) return;
+                const x = c.cmds[j], [a, z] = vlim(x, e), w = U.clamp(add ? cval(x) + v : v, a, z);
+                x.v = entryOf(x).digits === 1 ? (x.v & 0xF0) | w : w;
+            };
+            blkValue((c, e, v) => val(c, e, v, true), (c, e, v) => val(c, e, v, false), L.n, L.lo, L.hi, s * (big ? 16 : 1),
+                     set || L.x.c === 0xAE || L.x.c === 0xAF, lo, hi, hi);
+        } else {                                         /* what a line is, or + COMMAND: a new one in the cells with a note */
+            const eng = L && C.group(L.x.c) === "PARAM" ? L.engine : engine;
+            const q = kindTurn(eng, L ? L.x : null, s, big);
+            if (L ? sameKind(q, L.x) : q.c == null) return;
+            const par = q.c != null && C.group(q.c) === "PARAM";
+            if (L) blkDo((c, e) => {
+                const j = cmdAt(c, L.k, e);
+                if (j < 0) return 0;
+                if (q.c == null) { c.cmds.splice(j, 1); return 0; }
+                if (par && e !== eng) return 0;          /* (a parameter: its engine's cells only) */
+                const nx = freshOf(q, e), o = cmdAt(c, lkey(nx, e), e);
+                if (o >= 0 && o !== j) return 1;
+                c.cmds[j] = nx;
+                return 0;
+            });
+            else blkDo((c, e) => {                       /* into the cells with a note */
+                if (!noted(c) || (par && e !== eng)) return 0;
+                const nx = freshOf(q, e);
+                if (cmdAt(c, lkey(nx, e), e) >= 0 || c.cmds.length >= 4) return 1;   /* (holding it already, or full) */
+                c.cmds.push(nx);
+                return 0;
+            });
+            if (q.c != null) {                           /* the cursor onto the line it made */
+                const k = lkey(freshOf(q, eng), eng), i = bscan().l.findIndex(x => x.k === k);
+                if (i >= 0) ed.nf.line = ed.nf.want = L_CMD + i;
+            }
+        }
+        nfClamp();
+    }
+    /* a key: the block's notes moved so its first (rows down, tracks across) becomes the key's */
+    function blkKey(m) {
+        const st = bscan();
+        if (!st.notes) return;
+        const v = U.clamp(m - st.nFirst, 12 - st.nLo, 127 - st.nHi);
+        if (v) blkDo(c => { if (noted(c)) c.note += v; });
+    }
+    function span(lo, hi, hex) {
+        const f = v => hex === 1 ? v.toString(16).toUpperCase() : hex ? M.hex(v) : M.noteName(v);
+        return lo === hi ? f(lo) : f(lo) + " TO " + f(hi);
+    }
+    function blkDraw() {
+        const st = bscan(), nf = ed.nf, b = ed.bl, l = nf.line, nl = L_CMD + st.l.length + 1, top = l > LINES - 1 ? l - (LINES - 1) : 0;
+        const ref = st.mixed ? null : st.ins, col = ref != null && M.inst(ref) ? M.instCol(ref) : D.LGREY;
+        D.rect(0, Y0, 240, U.BODY_H, D.BLACK);
+        D.text(4, Y0 + 1, F.T, "BLOCK " + (b.r1 - b.r0 + 1) + " X " + (b.t1 - b.t0 + 1) + "  ROWS " + M.hex(b.r0) + "-" + M.hex(b.r1) +
+                               "  TRACKS " + M.hex(b.t0) + "-" + M.hex(b.t1), D.CYAN);
+        for (let i = top; i < nl && i < top + LINES; i++) {
+            const y = Y0 + 16 + (i - top) * 24, on = l === i, q = i - L_CMD;
+            let lab, a = "", bb = null, k = D.DGREY;
+            if (i === L_NOTE) { lab = "NOTE"; if (st.notes) { a = span(st.nLo, st.nHi, 0); k = col; } else a = "---"; }
+            else if (i === L_INST) {
+                lab = "INSTR";
+                const ir = st.notes ? st.ins : null;
+                if (st.mixed) { a = "MIXED"; k = D.LGREY; }
+                else if (ir != null) { a = M.refText(ir) + " " + U.instName(ir); k = col; }
+                else a = "AS THE TRACK";
+            } else if (i === L_VOL) {
+                lab = "VOLUME";
+                if (!st.vols) a = "AS THE INSTRUMENT";
+                else { a = span(st.vLo, st.vHi, 2); k = D.BROWN; }
+            } else {
+                const L = q < st.l.length ? st.l[q] : null;
+                lab = "CMD " + (q + 1);
+                if (L) {
+                    [a, bb] = cmdParts(L.x, L.engine);
+                    if (L.lo !== L.hi) bb = span(L.lo, L.hi, entryOf(L.x).digits === 1 ? 1 : 2);
+                    k = D.LBLUE;
+                } else if (q === st.l.length) a = "+ COMMAND";
+            }
+            if (on) { D.hline(0, y, 240, D.DGREY); D.hline(0, y + 23, 240, D.DGREY); }
+            D.text(4, y + 6, F.T, lab, on ? D.WHITE : D.CYAN);
+            D.text(52, y + 4, F.S, a.slice(0, 23), on && nf.part === 0 ? D.WHITE : k);
+            if (bb) D.text(236 - D.tw(F.S, bb), y + 4, F.S, bb, on && nf.part === 1 ? D.WHITE : k);
+            if (on && !a) D.text(52, y + 4, F.S, "...", D.WHITE);
+        }
+        /* the knobs: on a value K1 / K2 shift, K3 / K4 set; on INSTR and on what a command is K1 / K2 */
+        const val = l === L_NOTE || l === L_VOL || (blkLine(st) && nf.part), big = bigName();
+        const hint = val ? [["K1", "SHIFT"], ["K2", big], ["K3", "SET"], ["K4", big]] : [["K1", "STEP"], ["K2", big]];
+        D.runs(0, Y0 + 16 + LINES * 24 + 2, F.T, hint.flatMap(([a, w], i) => [[a, D.YELLOW], [" " + w + (i < hint.length - 1 || !val ? "  " : ""), D.LGREY]]));
+    }
+    /* the footer's words: how many of the block's cells the line at the cursor reaches */
+    function blkFooter() {
+        const st = bscan(), L = blkLine(st);
+        return [(ed.nf.line === L_VOL ? st.vcells : L ? L.n : st.notes) + " OF " + st.cells + " CELLS", D.LGREY];
+    }
     /* the note editor's footer: the field at the cursor in words */
     function nfFooter() {
+        if (ed.bl) return blkFooter();
         const c = nfCell(), l = ed.nf.line, engine = engineAt(ed.row, ed.track);
         if (l === L_NOTE) return ["NOTE " + M.noteName(c ? c.note : null), D.LGREY];
         if (l === L_INST) return [c && c.inst != null ? M.refText(c.inst) + " " + U.instName(c.inst) : "AS THE TRACK", D.LGREY];
@@ -737,13 +959,14 @@
             if (b === B.REC) return ed.rec ? (recording() || P.countingIn() || ed.armed ? (U.blink(200) ? 1 : 0) : 1) : .25;
             if (b === B.EDIT && ed.noteEd) return 1;
             if (b === B.ARP && ed.arp) return 1;
-            if (b === B.SEL && ed.noteEd) return ed.nf.cells ? 1 : .25;         /* lit: SELECT, ALG move cells */
+            if (b === B.SEL && ed.noteEd) return ed.bl ? 0 : ed.nf.cells ? 1 : .25;         /* lit: SELECT, ALG move cells */
             if (b === B.SEL && (ed.block || ed.float || ed.tmode)) return 1;
         },
         knob(e, s, coarse) {
-            if (ed.noteEd) {                                 /* K3, K4: nothing here */
+            if (ed.noteEd) {                                 /* K3, K4: a block's set, nothing on a cell */
                 if (e === E.SELECT || e === E.ALGORITHM) nfMove(e, s);
                 else if (e === E.K1 || e === E.K2) nfKnob(s, e === E.K2);
+                else if (ed.bl) blkKnob(s, e === E.K4, true);
                 return;
             }
             if (ed.tmode && e === E.K1) return transpose(s * (coarse ? 12 : 1));
@@ -784,6 +1007,12 @@
                 nfOpen();
                 ed.sess = U.session();
                 ed.sess.add("cells", () => M.pattern(n) && M.pattern(n).cells, v => { if (M.pattern(n)) M.pattern(n).cells = v; });
+                if (ed.block && (ed.block.r0 !== ed.block.r1 || ed.block.t0 !== ed.block.t1)) {   /* a block of two cells or more: all of them */
+                    ed.bl = Object.assign({}, ed.block);
+                    ed.marking = false;
+                    ed.nf.line = ed.nf.want = L_NOTE;
+                    nfClamp();
+                }
                 return true;
             }
             if (b === B.GLO) { patternProps(); return true; }
@@ -791,12 +1020,19 @@
                 U.patternList("PATTERNS", U.pattern, n => U.ownAsk(() => goTo(n)));     /* (its own pattern's warning first) */
                 return true;
             }
+            if (b === B.SEL && ed.bl) return true;           /* (the block is what is edited) */
             if (b === B.SEL && ed.noteEd) {                  /* SELECT, ALG: the fields, or the rows and tracks */
                 ed.nf.cells = !ed.nf.cells;
                 U.toast(ed.nf.cells ? "SELECT, ALG: CELLS" : "SELECT, ALG: FIELDS");
                 return true;
             }
             if (b === B.SEL) { blockMenu(); return true; }
+            if (b === B.LFO && ed.bl) {                      /* the block cleared, the note editor open on it */
+                const p = pat(), bk = ed.bl;
+                U.edit(() => { for (let r = bk.r0; r <= bk.r1; r++) for (let t = bk.t0; t <= blTracks(); t++) p.cells[r * 16 + t] = null; });
+                nfClamp();
+                return true;
+            }
             if (b === B.LFO) {
                 const c = cellAt(ed.row, ed.track);
                 if (c) put(ed.row, ed.track, null);
@@ -856,7 +1092,8 @@
         },
         key(n, down) {
             if (ed.noteEd) {
-                if (down) {                     /* a key: the note, with the current instrument; the rest stays */
+                if (down && ed.bl) { blkKey(U.midi(n)); U.keyOn(n); }
+                else if (down) {                     /* a key: the note, with the current instrument; the rest stays */
                     const m = U.midi(n), c = cellAt(ed.row, ed.track);
                     if (m >= 12 && m <= 127) put(ed.row, ed.track, Object.assign(c ? M.copyCell(c) : M.newCell(null, null, null), { note: m, inst: U.inst }));
                     U.keyOn(n);

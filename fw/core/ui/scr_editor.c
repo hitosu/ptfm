@@ -25,7 +25,7 @@ extern const ui_screen_t SCR_EDITOR;
 enum { L_NOTE, L_INST, L_VOL, L_CMD, LINES = 7 };
 static struct {
     int view, row, track, left, slot;
-    uint8_t rec, note_ed, nf_cells, nf_changed;
+    uint8_t rec, note_ed, nf_cells, nf_changed, nf_block;  /* nf_block: the note editor on the marked block */
     int nf_line, nf_want, nf_part;
     /* blocks */
     uint8_t marking, block;
@@ -850,8 +850,80 @@ static void props(void)
 static void nf_cell(rec_cell_t *c) { cell_at(ed.row, ed.track, c); if (!(c->has & RC_CMD)) c->n = 0; }
 static const ui_entry_t *entry_of(const uint8_t *x) { int e = ui_cmd_entry(x[0], x[1]); return &UI_ENTRIES[e > 0 ? e : 0]; }
 static int parts_of(const uint8_t *x) { return !x ? 1 : entry_of(x)->digits == 0 ? 1 : 2; }
+/* ---- the note editor on a block (specs/ui/screens/editor.md#edit-on-a-block): EDIT in a marked block of two cells or
+ * more. Each line reaches only the cells it means something in: NOTE, INSTR and + COMMAND the cells with a note, VOLUME
+ * those with a note or a volume, a command's line (one for each command the block holds, by what it is: a parameter
+ * with its track's engine) those holding it. K1 / K2 shift every value by the same steps, stopping where the first meets
+ * a limit; K3 / K4 set them all to one. bl[] is the block while it is open */
+enum { BL_MAX = 12 };                                   /* (the command lines a block lists, at most) */
+typedef struct { uint16_t k; uint8_t n, lo, hi, eng, x[2]; } bline_t;
+typedef struct {
+    int cells, notes, n_lo, n_hi, n_first, ins, mixed, vcells, vols, v_lo, v_hi, nl;
+    bline_t l[BL_MAX];
+} bstat_t;
+static int noted(const rec_cell_t *c) { return (c->has & RC_NOTE) && c->note != REC_NOTE_OFF; }
+static int cval(const uint8_t *x) { return entry_of(x)->digits == 1 ? x[1] & 15 : x[1]; }
+/* a command's line: its code, with its engine (a parameter) or its sub-command (E, X) */
+static uint16_t lkey(const uint8_t *x, int eng)
+{
+    return (uint16_t)(x[0] << 8 | (ui_cmd_group(x[0]) == CG_PARAM ? 0x80 | eng : x[0] == 0x0E || x[0] == 0x21 ? x[1] >> 4 : 0));
+}
+static int cmd_at(const rec_cell_t *c, uint16_t k, int eng)
+{
+    for (int j = 0; j < c->n; j++) if (lkey(c->cmd[j], eng) == k) return j;
+    return -1;
+}
+static void lohi(int *lo, int *hi, int v, int first) { if (first || v < *lo) *lo = v; if (first || v > *hi) *hi = v; }
+/* the block read rows down, tracks across: what each line shows */
+static void bscan(bstat_t *s)
+{
+    rec_pat_t p;
+    rec_cur_t cur[16];
+    rec_cell_t c;
+    memset(s, 0, sizeof *s);
+    if (rec_pattern(pat(), &p)) return;
+    for (int t = bl[2]; t <= bl[3] && t < p.ntrk; t++) rec_cur_set(&cur[t - bl[2]], p.trk[t]);
+    for (int r = bl[0]; r <= bl[1]; r++)
+        for (int t = bl[2]; t <= bl[3] && t < p.ntrk; t++) {
+            rec_cur_t *u = &cur[t - bl[2]];
+            s->cells++;
+            if (!rec_cur_at(u, r, &c)) continue;
+            if (!(c.has & RC_CMD)) c.n = 0;
+            int own = (c.has & RC_INS) ? c.cart << 8 | c.slot : -1;
+            int eng = ui_cart_kind((uint8_t)((own >= 0 ? own : u->ins ? u->cart << 8 | u->slot : ui_cur.inst) >> 8));
+            if (noted(&c)) {
+                if (!s->notes) { s->n_first = c.note; s->ins = own; }
+                else if (own != s->ins) s->mixed = 1;
+                lohi(&s->n_lo, &s->n_hi, c.note, !s->notes++);
+            }
+            if (noted(&c) || (c.has & RC_VOL)) s->vcells++;
+            if (c.has & RC_VOL) lohi(&s->v_lo, &s->v_hi, c.vol, !s->vols++);
+            for (int j = 0; j < c.n; j++) {
+                uint16_t k = lkey(c.cmd[j], eng);
+                int i = 0, lo, hi;
+                while (i < s->nl && s->l[i].k != k) i++;
+                if (i == BL_MAX) continue;
+                bline_t *L = &s->l[i];
+                if (i == s->nl) { s->nl++; L->k = k; L->eng = (uint8_t)eng; L->x[0] = c.cmd[j][0]; L->x[1] = c.cmd[j][1]; L->n = 0; }
+                lo = L->lo; hi = L->hi;
+                lohi(&lo, &hi, cval(c.cmd[j]), !L->n++);
+                L->lo = (uint8_t)lo; L->hi = (uint8_t)hi;
+            }
+        }
+}
+/* the line at the cursor's command, NULL on NOTE, INSTR, VOLUME and + COMMAND */
+static const bline_t *blk_line(const bstat_t *s) { int k = ed.nf_line - L_CMD; return k >= 0 && k < s->nl ? &s->l[k] : 0; }
+static void blk_clamp(void)
+{
+    bstat_t s;
+    bscan(&s);
+    ed.nf_line = ui_clamp(ed.nf_line, 0, L_CMD + s.nl);
+    const bline_t *L = blk_line(&s);
+    if (!L || ed.nf_part >= parts_of(L->x)) ed.nf_part = 0;
+}
 static void nf_clamp(void)
 {
+    if (ed.nf_block) { blk_clamp(); return; }
     rec_cell_t c;
     nf_cell(&c);
     ed.nf_line = ui_clamp(ed.nf_line, 0, L_CMD + c.n < LINES - 1 ? L_CMD + c.n : LINES - 1);
@@ -873,7 +945,8 @@ static void nf_close(int keep)
 {
     if (!keep && ed.nf_changed) ui_edit_session_drop(); /* HOME: every cell changed since EDIT as it was */
     else ui_edit_session(0);
-    if (ed.nf_line == L_VOL) ed.slot = 0;
+    if (ed.nf_block) ed.nf_block = 0;                   /* (the block stays marked; its lines are not the grid's slots) */
+    else if (ed.nf_line == L_VOL) ed.slot = 0;
     else if (ed.nf_line >= L_CMD) ed.slot = ed.nf_line - L_CMD + 1;
     ed.note_ed = 0;
     clamp_slot();
@@ -905,6 +978,7 @@ static int same_kind(const kind_t *k, const uint8_t *x) { return x ? k->c == x[0
 static int kind_ok(int eng, int q, const rec_cell_t *c, int self, const uint8_t *x)
 {
     kind_t k;
+    if (!c) return 1;                                   /* (a block's line: each cell is asked as it is written) */
     kinds(eng, q, &k);
     if (k.c < 0 || same_kind(&k, x)) return 1;
     for (int j = 0; j < c->n; j++) if (j != self && c->cmd[j][0] == k.c) return 0;
@@ -960,8 +1034,161 @@ static void fresh_of(const kind_t *k, int eng, uint8_t *x)
     else if (g == CG_PARAM) { int mx = ui_cmd_max(x[0], eng); x[1] = (uint8_t)(mx < 64 ? mx : 64); }
     else if (g == CG_MIXER) x[1] = 0x7F;
 }
+/* what a command line is, turned: K1 d entries, K2 d groups (each at its first) that may go in slot k of cell c (no c:
+ * any) */
+static void kind_turn(int eng, const uint8_t *x, const rec_cell_t *c, int k, int d, int big, kind_t *q)
+{
+    int n = kinds(eng, 0, 0), i = 0;
+    for (int j = 0; j < n; j++) { kind_get(eng, j, q); if (same_kind(q, x)) { i = j; break; } }
+    if (big) {
+        for (int m = 0; m < (d < 0 ? -d : d); m++) {
+            int g = group_at(eng, i), j;
+            if (d > 0) {                                /* the next group's first that may go here */
+                for (j = i + 1; j < n && (group_at(eng, j) == g || !kind_ok(eng, j, c, k, x)); j++) {}
+                if (j < n) i = j;
+            } else {                                    /* this group's first, else the one before's */
+                int f = i;
+                while (f > 0 && group_at(eng, f - 1) == g) f--;
+                if (f == i && f > 0) { f--; int g2 = group_at(eng, f); while (f > 0 && group_at(eng, f - 1) == g2) f--; }
+                while (f < i && !kind_ok(eng, f, c, k, x)) f++;
+                i = f;
+            }
+        }
+    } else {
+        for (int m = 0; m < (d < 0 ? -d : d); m++) {
+            int j = i + (d > 0 ? 1 : -1);
+            while (j >= 0 && j < n && !kind_ok(eng, j, c, k, x)) j += d > 0 ? 1 : -1;
+            if (j < 0 || j >= n) break;
+            i = j;
+        }
+    }
+    kind_get(eng, i, q);
+}
+/* a block's change, as one edit (each_track: each track's cells are made twice, measured and then built: what f_block
+ * counts is halved) */
+enum { BO_NOTE, BO_NSET, BO_INS, BO_VOL, BO_VSET, BO_VAL, BO_CSET, BO_KIND, BO_NEW };
+static struct { int v; int16_t op, out; uint16_t k; uint8_t eng; kind_t q; } bo;   /* (v: an instrument too) */
+static int b_ins;                                       /* the instrument in force on the track walked (its rows in order) */
+static void vlim(const uint8_t *x, int eng, int *lo, int *hi)
+{
+    const ui_entry_t *e = entry_of(x);
+    *lo = e->digits == 2 ? e->min : 0;
+    *hi = e->digits == 1 ? 15 : e->digits == 2 ? 255 : ui_cmd_max(x[0], eng);
+}
+static void f_block(int t, int r, rec_cell_t *c, void *a)
+{
+    int j, lo, hi;
+    uint8_t nx[2];
+    (void)t; (void)a;
+    if (!r) b_ins = -1;
+    if (c->has & RC_INS) b_ins = c->cart << 8 | c->slot;
+    if (!in_rows(r)) return;
+    int eng = ui_cart_kind((uint8_t)((b_ins >= 0 ? b_ins : ui_cur.inst) >> 8)), par = bo.q.c >= 0 && ui_cmd_group((uint8_t)bo.q.c) == CG_PARAM;
+    if (!(c->has & RC_CMD)) c->n = 0;
+    switch (bo.op) {
+    case BO_NOTE: case BO_NSET:
+        if (noted(c)) c->note = (uint8_t)(bo.op == BO_NOTE ? c->note + bo.v : bo.v);
+        return;
+    case BO_INS:
+        if (!noted(c)) return;
+        if (bo.v < 0) c->has &= (uint8_t)~RC_INS;
+        else { c->has |= RC_INS; c->cart = (uint8_t)(bo.v >> 8); c->slot = (uint8_t)bo.v; }
+        return;
+    case BO_VOL:
+        if (c->has & RC_VOL) c->vol = (uint8_t)(c->vol + bo.v);
+        return;
+    case BO_VSET:
+        if (!noted(c) && !(c->has & RC_VOL)) return;
+        if (bo.v > 0x7F) c->has &= (uint8_t)~RC_VOL;
+        else { c->has |= RC_VOL; c->vol = (uint8_t)bo.v; }
+        return;
+    case BO_VAL: case BO_CSET:
+        if ((j = cmd_at(c, bo.k, eng)) < 0) return;
+        vlim(c->cmd[j], eng, &lo, &hi);
+        lo = ui_clamp(bo.op == BO_VAL ? cval(c->cmd[j]) + bo.v : bo.v, lo, hi);
+        c->cmd[j][1] = (uint8_t)(entry_of(c->cmd[j])->digits == 1 ? (c->cmd[j][1] & 0xF0) | lo : lo);
+        return;
+    case BO_KIND:                                       /* what a line is: none removes it */
+        if ((j = cmd_at(c, bo.k, eng)) < 0) return;
+        if (bo.q.c < 0) { remove_cmd(c, j); return; }
+        if (par && eng != bo.eng) return;               /* (a parameter: its engine's cells only) */
+        fresh_of(&bo.q, eng, nx);
+        if ((lo = cmd_at(c, lkey(nx, eng), eng)) >= 0 && lo != j) { bo.out++; return; }
+        set_cmd(c, j, nx);
+        return;
+    default:                                            /* BO_NEW: into the cells with a note */
+        if (!noted(c) || (par && eng != bo.eng)) return;
+        fresh_of(&bo.q, eng, nx);
+        if (cmd_at(c, lkey(nx, eng), eng) >= 0 || c->n >= 4) bo.out++;   /* (holding it already, or full) */
+        else set_cmd(c, c->n, nx);
+    }
+}
+static void blk_do(int op)
+{
+    bo.op = (int16_t)op; bo.out = 0;
+    if (!each_track(bl[2], bl[3], f_block, 0)) return;
+    ed.nf_changed = 1;
+    if (bo.out) ui_toast(ui_txt_d(TX("CELLS LEFT OUT: #"), bo.out / 2));
+}
+/* a value line turned: K1 / K2 shift (op) every value by d, stopping where the first meets lo or hi; K3 / K4 (set), or
+ * one value held, set them all (sop): the first turn to the highest (up) or the lowest (down), then on by d. none: where
+ * a line with no value starts (VOLUME past 7F: as the instrument, none removing them) */
+static void blk_value(int op, int sop, int n, int vlo, int vhi, int d, int set, int lo, int hi, int none)
+{
+    if (!set && n && vlo != vhi) {
+        bo.v = ui_clamp(d, lo - vlo, hi - vhi);
+        if (!bo.v) { ui_toast_t(d > 0 ? TX("AT THE TOP") : TX("AT THE BOTTOM")); return; }
+        blk_do(op);
+        return;
+    }
+    if (!n && none + d > hi) return;                    /* (nothing there, nothing to remove) */
+    bo.v = ui_clamp(!n ? none + d : vlo != vhi ? (d > 0 ? vhi : vlo) : vlo + d, lo, none > hi ? none : hi);
+    blk_do(sop);
+}
+static void blk_knob(int s, int big, int set)
+{
+    bstat_t st;
+    bscan(&st);
+    const bline_t *L = blk_line(&st);
+    int l = ed.nf_line, eng = engine_at(ed.row, ed.track), lo, hi;
+    if (l == L_NOTE) { if (st.notes) blk_value(BO_NOTE, BO_NSET, st.notes, st.n_lo, st.n_hi, s * (big ? 12 : 1), set, 12, 127, 127); }
+    else if (l == L_INST) {                             /* K3 / K4 as K1 / K2: an instrument has no order to keep */
+        if (!st.notes) return;
+        bo.v = big ? cart_step(st.ins, s) : inst_step(st.ins, s);
+        blk_do(BO_INS);
+    } else if (l == L_VOL) blk_value(BO_VOL, BO_VSET, st.vols, st.v_lo, st.v_hi, s * (big ? 16 : 1), set, 0, 0x7F, 0x80);
+    else if (L && ed.nf_part) {                         /* a command's value; which effect (AN EFFECT ON / OFF) a choice */
+        vlim(L->x, L->eng, &lo, &hi);
+        bo.k = L->k;
+        blk_value(BO_VAL, BO_CSET, L->n, L->lo, L->hi, s * (big ? 16 : 1), set || L->x[0] == 0xAE || L->x[0] == 0xAF, lo, hi, hi);
+    } else {                                            /* what a line is, or + COMMAND: a new one in the cells with a note */
+        kind_t q;
+        bo.eng = (uint8_t)(L && ui_cmd_group(L->x[0]) == CG_PARAM ? L->eng : eng);
+        kind_turn(bo.eng, L ? L->x : 0, 0, 0, s, big, &q);
+        if (L ? same_kind(&q, L->x) : q.c < 0) return;
+        bo.q = q;
+        if (L) bo.k = L->k;
+        blk_do(L ? BO_KIND : BO_NEW);
+        if (q.c >= 0) {                                 /* the cursor onto the line it made */
+            uint8_t nx[2];
+            fresh_of(&q, bo.eng, nx);
+            bscan(&st);
+            for (int i = 0; i < st.nl; i++) if (st.l[i].k == lkey(nx, bo.eng)) ed.nf_line = ed.nf_want = L_CMD + i;
+        }
+    }
+    nf_clamp();
+}
+/* a key: the block's notes moved so its first (rows down, tracks across) becomes the key's */
+static void blk_key(int m)
+{
+    bstat_t st;
+    bscan(&st);
+    if (!st.notes || (bo.v = ui_clamp(m - st.n_first, 12 - st.n_lo, 127 - st.n_hi)) == 0) return;
+    blk_do(BO_NOTE);
+}
 static void nf_knob(int s, int big)
 {
+    if (ed.nf_block) { blk_knob(s, big, 0); return; }
     int r = ed.row, t = ed.track, eng = engine_at(r, t), d = s, l = ed.nf_line;
     rec_cell_t c;
     nf_cell(&c);
@@ -1000,32 +1227,8 @@ static void nf_knob(int s, int big)
         int k = l - L_CMD;
         uint8_t *x = k < c.n ? c.cmd[k] : 0;
         if (ed.nf_part == 0) {                          /* what it is: K1 one, K2 the next group's first */
-            int n = kinds(eng, 0, 0), i = 0;
             kind_t q;
-            for (int j = 0; j < n; j++) { kind_get(eng, j, &q); if (same_kind(&q, x)) { i = j; break; } }
-            if (big) {
-                for (int m = 0; m < (d < 0 ? -d : d); m++) {
-                    int g = group_at(eng, i), j;
-                    if (d > 0) {                        /* the next group's first that may go here */
-                        for (j = i + 1; j < n && (group_at(eng, j) == g || !kind_ok(eng, j, &c, k, x)); j++) {}
-                        if (j < n) i = j;
-                    } else {                            /* this group's first, else the one before's */
-                        int f = i;
-                        while (f > 0 && group_at(eng, f - 1) == g) f--;
-                        if (f == i && f > 0) { f--; int g2 = group_at(eng, f); while (f > 0 && group_at(eng, f - 1) == g2) f--; }
-                        while (f < i && !kind_ok(eng, f, &c, k, x)) f++;
-                        i = f;
-                    }
-                }
-            } else {
-                for (int m = 0; m < (d < 0 ? -d : d); m++) {
-                    int j = i + (d > 0 ? 1 : -1);
-                    while (j >= 0 && j < n && !kind_ok(eng, j, &c, k, x)) j += d > 0 ? 1 : -1;
-                    if (j < 0 || j >= n) break;
-                    i = j;
-                }
-            }
-            kind_get(eng, i, &q);
+            kind_turn(eng, x, &c, k, d, big, &q);
             if (q.c < 0) { if (x) remove_cmd(&c, k); }
             else if (!same_kind(&q, x)) {
                 uint8_t nx[2];
@@ -1061,6 +1264,12 @@ static void nf_move(int e, int s)
         ed.nf_line = ed.nf_want;
         nf_clamp();
     } else if (e == K_SELECT) { ed.nf_line += s; nf_clamp(); ed.nf_want = ed.nf_line; }
+    else if (ed.nf_block) {
+        bstat_t st;
+        bscan(&st);
+        const bline_t *L = blk_line(&st);
+        ed.nf_part = ui_clamp(ed.nf_part + sign(s), 0, L ? parts_of(L->x) - 1 : 0);
+    }
     else {
         rec_cell_t c;
         nf_cell(&c);
@@ -1097,47 +1306,81 @@ static void cmd_parts(const uint8_t *x, int eng, char *a, char *b)
     if (e->digits == 1) ui_fmt(b, 24, "%X", x[1] & 15);
     else if (e->digits == 2) ui_fmt(b, 24, "%02X", x[1]);
 }
+/* "C-2" or "C-2 TO G-3"; hex: 1 or 2 digits, 0 a note */
+static void span(char *o, int lo, int hi, int hex)
+{
+    char a[8], b[8];
+    if (hex) { ui_fmt(a, sizeof a, hex == 1 ? "%X" : "%02X", lo); ui_fmt(b, sizeof b, hex == 1 ? "%X" : "%02X", hi); }
+    else { ui_note_name(a, lo); ui_note_name(b, hi); }
+    if (lo == hi) strcpy(o, a); else ui_fmt(o, 24, T("%s TO %s"), a, b);
+}
+/* the footer's words: how many of the block's cells the line at the cursor reaches */
+static const char *blk_footer(char *b)
+{
+    bstat_t st;
+    bscan(&st);
+    const bline_t *L = blk_line(&st);
+    int n = ed.nf_line == L_VOL ? st.vcells : L ? L->n : st.notes;
+    ui_fmt(b, 48, T("%d OF %d CELLS"), n, st.cells);
+    return b;
+}
 static void draw_note_editor(void)
 {
     rec_cell_t c;
+    bstat_t st;
+    int blk = ed.nf_block, eng = engine_at(ed.row, ed.track), y0 = BODY_Y, l = ed.nf_line, nl = LINES, top = 0, ref;
+    char nm[16], rt[8], line[48], a[32], b[24], nn[8];
     nf_cell(&c);
-    int eng = engine_at(ed.row, ed.track), y0 = BODY_Y;
-    int ref = (c.has & RC_INS) ? c.cart << 8 | c.slot : ed_inst_at(pat(), ed.row, ed.track);
-    char nm[16], rt[8], line[48], a[32], b[24];
+    if (blk) {                                          /* a block: its lines, scrolled to keep the cursor's in sight */
+        bscan(&st);
+        ref = st.mixed ? -1 : st.ins;
+        nl = L_CMD + st.nl + 1;
+        top = l > LINES - 1 ? l - (LINES - 1) : 0;
+    } else ref = (c.has & RC_INS) ? c.cart << 8 | c.slot : ed_inst_at(pat(), ed.row, ed.track);
     int col = ref >= 0 && ui_inst_name((uint16_t)ref, nm) ? ENG_COL[ui_cart_kind((uint8_t)(ref >> 8))] : C_LGREY;
     g_rect(0, y0, 240, BODY_H, C_BLACK);
     int fus = ed_pattern_fusion(pat()) && ed.row >= 12 && ed.row < 128;
-    char nn[8];
     ui_note_name(nn, ed.row);
-    if (own()) ui_fmt(line, sizeof line, T("ROW %02X  TRACK %02X"), ed.row, ed.track);   /* (its own: no number) */
+    if (blk) ui_fmt(line, sizeof line, T("BLOCK %d X %d  ROWS %02X-%02X  TRACKS %02X-%02X"), bl[1] - bl[0] + 1, bl[3] - bl[2] + 1, bl[0], bl[1], bl[2], bl[3]);
+    else if (own()) ui_fmt(line, sizeof line, T("ROW %02X  TRACK %02X"), ed.row, ed.track);   /* (its own: no number) */
     else ui_fmt(line, sizeof line, T("ROW %02X%s%s  TRACK %02X  PATTERN %02X"), ed.row, fus ? " " : "", fus ? nn : "", ed.track, pat());
     g_text(4, y0 + 1, &FONT_T, line, ed.nf_cells ? C_WHITE : C_CYAN);
-    for (int i = 0; i < LINES; i++) {
-        int y = y0 + 16 + i * 24, on = ed.nf_line == i, k = C_DGREY;
-        const char *lab = "";
+    for (int i = top; i < nl && i < top + LINES; i++) {
+        int y = y0 + 16 + (i - top) * 24, on = l == i, k = C_DGREY, q = i - L_CMD;
+        const char *lab = line;
         a[0] = b[0] = 0;
         if (i == L_NOTE) {
             lab = T("NOTE");
-            ui_note_name(a, !(c.has & RC_NOTE) ? -1 : c.note);
-            k = !(c.has & RC_NOTE) ? C_DGREY : c.note == REC_NOTE_OFF ? C_LGREY : col;
+            if (!blk) { ui_note_name(a, !(c.has & RC_NOTE) ? -1 : c.note); k = !(c.has & RC_NOTE) ? C_DGREY : c.note == REC_NOTE_OFF ? C_LGREY : col; }
+            else if (st.notes) { span(a, st.n_lo, st.n_hi, 0); k = col; }
+            else strcpy(a, "---");
         } else if (i == L_INST) {
+            int ir = blk ? (st.notes ? st.ins : -1) : (c.has & RC_INS) ? c.cart << 8 | c.slot : -1;
             lab = T("INSTR");
-            if (c.has & RC_INS) {
-                ui_ref_text(rt, (uint16_t)(c.cart << 8 | c.slot));
-                if (!ui_inst_name((uint16_t)(c.cart << 8 | c.slot), nm)) nm[0] = 0;
+            if (blk && st.mixed) { strcpy(a, T("MIXED")); k = C_LGREY; }
+            else if (ir >= 0) {
+                ui_ref_text(rt, (uint16_t)ir);
+                if (!ui_inst_name((uint16_t)ir, nm)) nm[0] = 0;
                 ui_fmt(a, sizeof a, "%s %s", rt, nm);
                 k = col;
             } else strcpy(a, T("AS THE TRACK"));
         } else if (i == L_VOL) {
             lab = T("VOLUME");
-            if (c.has & RC_VOL) { strcpy(a, ui_hex2(c.vol)); ui_fmt(b, sizeof b, "%d %%", (c.vol * 100 + 63) / 127); k = C_BROWN; }
-            else strcpy(a, T("AS THE INSTRUMENT"));
+            if (blk ? !st.vols : !(c.has & RC_VOL)) strcpy(a, T("AS THE INSTRUMENT"));
+            else {
+                if (blk) span(a, st.v_lo, st.v_hi, 2);
+                else { strcpy(a, ui_hex2(c.vol)); ui_fmt(b, sizeof b, "%d %%", (c.vol * 100 + 63) / 127); }
+                k = C_BROWN;
+            }
         } else {
-            static const txt_t CMDL[4] = {TX("CMD 1"), TX("CMD 2"), TX("CMD 3"), TX("CMD 4")};
-            int q = i - L_CMD;
-            lab = T(CMDL[q]);
-            if (q < c.n) { cmd_parts(c.cmd[q], eng, a, b); k = C_LBLUE; }
-            else if (q == c.n) strcpy(a, T("+ COMMAND"));
+            const bline_t *L = blk && q < st.nl ? &st.l[q] : 0;
+            const uint8_t *x = blk ? (L ? L->x : 0) : q < c.n ? c.cmd[q] : 0;
+            ui_fmt(line, sizeof line, T("CMD %d"), q + 1);
+            if (x) {
+                cmd_parts(x, L ? L->eng : eng, a, b);
+                if (L && L->lo != L->hi) span(b, L->lo, L->hi, entry_of(x)->digits == 1 ? 1 : 2);
+                k = C_LBLUE;
+            } else if (q == (blk ? st.nl : c.n)) strcpy(a, T("+ COMMAND"));
         }
         if (on) { g_hline(0, y, 240, C_DGREY); g_hline(0, y + 23, 240, C_DGREY); }
         g_text(4, y + 6, &FONT_T, lab, on ? C_WHITE : C_CYAN);
@@ -1145,21 +1388,20 @@ static void draw_note_editor(void)
         if (b[0]) g_text_r(236, y + 4, &FONT_S, b, on && ed.nf_part == 1 ? C_WHITE : k);
         if (on && !a[0]) g_text(52, y + 4, &FONT_S, "...", C_WHITE);
     }
-    const char *big = ed.nf_line == L_NOTE ? T("OCTAVE") : ed.nf_line == L_INST ? T("CARTRIDGE") : ed.nf_line == L_VOL ? T("BY 16")
-                    : ed.nf_part == 0 ? T("NEXT GROUP") : T("BY 16");
-    g_run_t r[6];
+    /* the knobs: on a block's value K1 / K2 shift, K3 / K4 set; on INSTR and on what a command is K1 / K2 */
+    int val = blk && (l == L_NOTE || l == L_VOL || (blk_line(&st) && ed.nf_part));
+    const char *big = l == L_NOTE ? T("OCTAVE") : l == L_INST ? T("CARTRIDGE") : l == L_VOL || ed.nf_part ? T("BY 16") : T("NEXT GROUP");
+    char bb[24], bc[24];
+    ui_fmt(bb, sizeof bb, " %s  ", big);
+    ui_fmt(bc, sizeof bc, " %s", big);
+    g_run_t r[8] = {{T("K1"), C_YELLOW}, {val ? T(" SHIFT  ") : T(" STEP  "), C_LGREY}, {T("K2"), C_YELLOW}, {bb, C_LGREY},
+                    {val ? T("K3") : T("SEL"), C_YELLOW}, {val ? T(" SET  ") : T(" CELLS"), C_LGREY}, {T("K4"), C_YELLOW}, {bc, C_LGREY}};
     if (ed.nf_cells) {
         r[0] = (g_run_t){T("SELECT"), C_YELLOW}; r[1] = (g_run_t){T(" ROWS  "), C_LGREY};
         r[2] = (g_run_t){T("ALG"), C_YELLOW}; r[3] = (g_run_t){T(" TRACKS  "), C_LGREY};
         r[4] = (g_run_t){T("SEL"), C_YELLOW}; r[5] = (g_run_t){T(" FIELDS"), C_LGREY};
-    } else {
-        static char bb[24];
-        ui_fmt(bb, sizeof bb, " %s  ", big);
-        r[0] = (g_run_t){T("K1"), C_YELLOW}; r[1] = (g_run_t){T(" STEP  "), C_LGREY};
-        r[2] = (g_run_t){T("K2"), C_YELLOW}; r[3] = (g_run_t){bb, C_LGREY};
-        r[4] = (g_run_t){T("SEL"), C_YELLOW}; r[5] = (g_run_t){T(" CELLS"), C_LGREY};
     }
-    g_runs(0, y0 + 16 + LINES * 24 + 2, &FONT_T, r, 6);
+    g_runs(0, y0 + 16 + LINES * 24 + 2, &FONT_T, r, val ? 8 : blk ? 4 : 6);
 }
 
 /* ------------------------------------------------------------------------- the row preview --- */
@@ -1244,7 +1486,7 @@ static int lit(int b)
     if (b == B_REC) return ed.rec ? (recording() || ed.armed ? (ui_blink(200) ? LV_FULL : 0) : LV_FULL) : LV_DIM;
     if (b == B_EDIT && ed.note_ed) return LV_FULL;
     if (b == B_ARP && ed.arp) return LV_FULL;
-    if (b == B_SEL && ed.note_ed) return ed.nf_cells ? LV_FULL : LV_DIM;
+    if (b == B_SEL && ed.note_ed) return ed.nf_block ? LV_NONE : ed.nf_cells ? LV_FULL : LV_DIM;
     if (b == B_SEL && (ed.block || ed.floating || ed.tmode)) return LV_FULL;
     return LV_NONE;
 }
@@ -1259,9 +1501,10 @@ static void mark(int e, int s)
 }
 static void knob(int e, int s, int coarse)
 {
-    if (ed.note_ed) {                                   /* K3, K4: nothing here */
+    if (ed.note_ed) {                                   /* K3, K4: a block's set, nothing on a cell */
         if (e == K_SELECT || e == K_ALG) nf_move(e, s);
         else if (e == K_K1 || e == K_K2) nf_knob(s, e == K_K2);
+        else if (ed.nf_block) blk_knob(s, e == K_K4, 1);
         return;
     }
     if (ed.tmode && e == K_K1) { transpose(s * (coarse ? 12 : 1)); return; }
@@ -1300,16 +1543,30 @@ static int tap(int b)
     if (b == B_EDIT) {
         if (ed.note_ed) { nf_close(1); return 1; }      /* keeping the changes */
         nf_open();
+        if (ed.block && (ed.b[0] != ed.b[1] || ed.b[2] != ed.b[3])) {   /* a block of two cells or more: all of them */
+            memcpy(bl, ed.b, sizeof bl);
+            ed.nf_block = 1;
+            ed.marking = 0;
+            ed.nf_line = ed.nf_want = L_NOTE;
+            nf_clamp();
+        }
         return 1;
     }
     if (b == B_GLO) { props(); return 1; }
     if (b == B_ENV) { ed_pattern_list(T("PATTERNS"), pat(), env_pick, B_ENV, -1); return 1; }
+    if (b == B_SEL && ed.nf_block) return 1;           /* (the block is what is edited) */
     if (b == B_SEL && ed.note_ed) {                     /* SELECT, ALG: the fields, or the rows and tracks */
         ed.nf_cells = !ed.nf_cells;
         ui_toast(ed.nf_cells ? T("SELECT, ALG: CELLS") : T("SELECT, ALG: FIELDS"));
         return 1;
     }
     if (b == B_SEL) { block_menu(); return 1; }
+    if (b == B_LFO && ed.nf_block) {                   /* the block cleared, the note editor open on it */
+        each_track(bl[2], bl[3], f_clear, 0);
+        ed.nf_changed = 1;
+        nf_clamp();
+        return 1;
+    }
     if (b == B_LFO) {
         rec_cell_t c;
         cell_at(ed.row, ed.track, &c);
@@ -1428,7 +1685,8 @@ static void pressure(int n, int vol)
 static int key(int n, int down)
 {
     if (ed.note_ed) {
-        if (down) {                                     /* a key: the note, with the current instrument; the rest stays */
+        if (down && ed.nf_block) blk_key(ui_midi(n));
+        else if (down) {                                /* a key: the note, with the current instrument; the rest stays */
             int m = ui_midi(n);
             rec_cell_t c;
             nf_cell(&c);
@@ -1472,6 +1730,7 @@ static const char *footer(uint8_t *col)
     cell_at(ed.row, ed.track, &c);
     if (!(c.has & RC_CMD)) c.n = 0;
     *col = C_LGREY;
+    if (ed.nf_block) return blk_footer(b);
     if (ed.note_ed) {
         char nn[8], nm[16], rt[8];
         if (ed.nf_line == L_NOTE) { ui_note_name(nn, (c.has & RC_NOTE) ? c.note : -1); ui_fmt(b, sizeof b, T("NOTE %s"), nn); return b; }
