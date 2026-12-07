@@ -16,6 +16,7 @@ combo_t *ui_home_combo(void);
 int ui_home_seq_switches(const combo_t *c);    /* SEQ and ARP (after ARP, REC) switch the white keys (while they are
                                                  * members) */
 int ui_home_switch(combo_t *c, int b);  /* b SEQ or ARP switching them: 1 done */
+int ui_solo_on(void);                   /* a solo on here: HOME's combination opens in SOLO (its white keys act on what is heard) */
 #define UI_LINE_RUNS 12                 /* runs a line of a combination's panel holds at most */
 int ui_home_lines(const combo_t *c, g_run_t (*lines)[UI_LINE_RUNS], int *nruns, char (*buf)[48], int max);
 void ui_open_home(void);

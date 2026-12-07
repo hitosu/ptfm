@@ -1305,6 +1305,14 @@ module.exports = async t => {
         await t.key(U.WHITE[0]);
         ok(LS().list[0].soloed && !LS().list[1].soloed && mutes[16] === false && mutes[17] === true && U.toastNow() === "LOOP 00 SOLO",
            "another white key moves the solo to its loop (one solo at a time)");
+        await t.key(U.BLACK[7]);                            // (MUTE: the solo into mutes)
+        ok(!LS().list.some(l => l.soloed) && !LS().list[0].muted && LS().list.slice(1).every(l => l.muted) && mutes[16] === false &&
+           mutes[17] === true && U.toastNow() === "SEQ: MUTE",
+           "the GLO key from SOLO to MUTE: the solo into mutes (the soloed loop on, every other muted, no solo), heard the same");
+        await t.key(U.WHITE[1]);
+        ok(!LS().list[1].muted && !LS().list.some(l => l.soloed), "... and the white keys mute again (LOOP 01 ON)");
+        if (LS().list.some(l => l.muted || l.soloed)) await t.key(U.BLACK[6]);   // (all on: PIT, unless all are on already: it would switch them off)
+        await t.key(U.BLACK[7]);                           // (SOLO again)
         await t.key(U.WHITE[1]);
         await t.key(U.WHITE[1]); await t.key(U.BLACK[7]);
         await t.tap("PLAY"); await t.sleep(100);
@@ -3241,19 +3249,95 @@ module.exports = async t => {
         ok(saved && all && own && !staged() && !M.editsUsed, "the stage kept through SAVE, REVERT ALL and LOOPS' REVERT (no change, its room kept); a power cycle drops it");
     }
 
-    /* ---- CONTROL mode's numbers 10-16 at x 2; ADJUST: LFO held + REC does nothing ---- */
+    /* ---- CONTROL mode's view (the firmware's twin check); ADJUST: LFO held + REC does nothing ---- */
     {
-        setLoops([...Array(10).keys()].map(k => mkLoop({ col: k % 12 })), 16);
+        setLoops([...Array(10).keys()].map(k => mkLoop({ col: k % 12, muted: k === 2 })), 16);
         t.frame();                                         /* (the selection as the power cycle left it, taken up) */
         await pick(9);
+        const keepSt = stg().cells;
+        stg().cells = cs(16, [[0, 0, 60], [4, 0, M.OFF]]); M.version++; t.frame();   /* (notes on the stage: in PLAY it stands
+                                                                                        * for loop 10, not in CONTROL) */
+        const st9 = P.lpSilent(9);
         await t.tap("SEQ"); t.frame();
-        /* the rightmost white pixel of a slot's number: ` 9` drawn at 5, `10` at 2 (their last digits' glyphs alike) */
-        const right = i => { const y = 33 + 32 * (i - sc().top) + 8, w = c565(D.WHITE); let m = -1;
-                             for (let yy = y; yy < y + 16; yy++) for (let x = 1; x < 26; x++) if (t.px(x, yy) === w) m = Math.max(m, x); return m; };   /* (the play line at 27 aside) */
-        const r9 = right(8), r10 = right(9), top = sc().top, ctl = sc().control;
+        const sil9 = P.lpSilent(9);
+        /* a tile a white key at 60 (k mod 4) + 1, 68 + 32 (k / 4), 58 x 30: a sounding loop's on its colour's deep shade, a
+         * muted one's black, framed dark grey, the selected loop's (SELECT's) white, a key with no loop deep grey; the stage
+         * resting, so the selected loop sounds; a muted loop's name in its colour; no stage (its frame's row at 168 black);
+         * the black keys' caps: QUANTIZE ROW lit (OP4's, deep light cyan), REAL not, ALL ON unlit while a loop is muted
+         * (PIT's), MUTE lit */
+        const dg = c565(D.DEEP + D.DGREY), W = c565(D.WHITE), in0 = t.px(2, 96), in2 = t.px(122, 96), in9 = t.px(62, 160), fr0 = t.px(30, 68), sel9 = t.px(81, 132), e10 = t.px(130, 132),
+              stg0 = t.px(120, 168), qbox = t.px(164, 35) === c565(D.DEEP + D.LCYAN) && t.px(204, 35) === dg,
+              allon = t.px(51, 51) === dg && t.px(100, 51) === c565(D.DEEP + D.WHITE), ctl = sc().control;
+        let nm2 = false;                                   /* (a muted loop's name in its colour) */
+        for (let y = 84; y < 96; y++) for (let x = 124; x < 178; x++) nm2 = nm2 || t.px(x, y) === c565(M.LOOP_COLS[2]);
+        await t.key(U.BLACK[6]);                           /* (PIT: loop 3 back on, then all off, then all on) */
+        const on1 = !LS().list.some(l => l.muted) && U.toastNow() === "ALL LOOPS ON";
+        await t.key(U.BLACK[6]); t.frame();
+        const off = LS().list.every(l => l.muted) && U.toastNow() === "ALL LOOPS OFF" && t.px(51, 51) === c565(D.DEEP + D.LRED);
+        await t.key(U.BLACK[6]);
+        const on2 = !LS().list.some(l => l.muted) && U.toastNow() === "ALL LOOPS ON";
         await t.tap("SEQ");
-        ok(ctl && top === 6 && r9 > 0 && r10 === r9 - 3, "CONTROL mode: the keys' numbers 10-16 drawn at x 2, ` 1`-` 9` at 5 (loop 09's key 10 ends at " + r10 +
-           ", 3 px left of key 9's " + r9 + ")");
+        stg().cells = keepSt; M.version++;
+        ok(ctl && st9 && !sil9 && in0 !== c565(D.BLACK) && in0 !== dg && in2 === c565(D.BLACK) && in9 !== c565(D.BLACK) && fr0 === c565(D.DGREY) && sel9 === W && e10 === dg && stg0 === c565(D.BLACK) && qbox && allon && nm2 && on1 && off && on2,
+           "CONTROL mode: a sounding tile on its colour, a muted one black, its name in its colour, framed dark grey, the selected white (its loop sounding: the stage resting), an empty one deep grey; no stage; ROW and MUTE lit, REAL and ALL ON not (a loop muted); PIT: ALL LOOPS ON, then (all on) ALL LOOPS OFF, lit red, then ON (" + [on1, off, on2] + ")");
+        setLoops([mkLoop({}), mkLoop({ col: 1 })], 16);     /* (HOME's combination: SEQ, a solo; SEQ back to MUTE: mutes) */
+        await t.tap("HOME"); await t.tap("SEQ"); await t.key(U.WHITE[0]);
+        const so0 = LS().list[0].soloed;
+        await t.tap("SEQ");
+        ok(so0 && !LS().list[0].soloed && !LS().list[0].muted && LS().list[1].muted && t.top() === "home",
+           "HOME, SEQ, a white key: a solo; SEQ back to MUTE: it becomes mutes, as heard (the combination open)");
+        await t.tap("HOME");
+        U.edit(() => { LS().list[1].muted = false; LS().list[0].soloed = true; });
+        t.down("HOME"); await t.sleep(U.set("HOLD DELAY") + 120);
+        const hSolo = !!U.home() && U.home().solo === 1 && U.homeLines(U.home()).includes("WHITE KEY: SOLO A LOOP");
+        t.up("HOME"); await t.sleep(200);
+        ok(hSolo, "HOME held with a loop soloed: its combination in SOLO");
+        U.edit(() => { LS().list[0].soloed = false; });
+        t.down("SEQ"); await t.sleep(U.set("HOLD DELAY") + 100); t.frame();
+        const sLay = U.layers.find(l => l.btn === B.SEQ), sLines = sLay ? sLay.lines() : [];
+        const sView = t.px(164, 35) === c565(D.DEEP + D.LCYAN), sCtl = sc().control;
+        t.up("SEQ"); await t.sleep(200);
+        ok(sLines.length === 6 && sLines[0] === "WHITE KEY: MUTE, HELD: AT THE BAR" && sLines[5] === "SEQ TAPPED: CONTROL MODE" && !sView &&
+           !sCtl && !sc().control, "SEQ held: its layer, the screen as it was (no CONTROL view); let go: still PLAY mode");
+        await t.tap("PLAY"); await t.sleep(300);
+        await t.tap("SEQ"); await t.key(U.BLACK[7]);       /* (CONTROL, SOLO; a solo at the bar, then MUTE again) */
+        t.keyDown(U.WHITE[0]); await t.sleep(U.set("HOLD DELAY") + 100); t.keyUp(U.WHITE[0]); await t.sleep(30);
+        const w0 = sc().pend.has("0/solo");
+        t.down("HOME"); await t.sleep(10);
+        const wSolo = !!U.home() && U.home().solo === 1;       /* (at its press: the bar line may come while it is held) */
+        await t.sleep(U.set("HOLD DELAY") + 120);
+        t.up("HOME"); await t.sleep(100);
+        ok(!w0 || wSolo, "HOME held with a solo waiting for the bar line: its combination in SOLO");
+        await t.key(U.BLACK[7]);
+        const wGone = !sc().pend.size;
+        await stopAll();
+        await t.tap("SEQ");
+        ok(w0 && wGone && !LS().list.some(l => l.soloed), "CONTROL, a solo waiting for the bar line, GLO's key back to MUTE: the wait called off");
+        const n0 = LS().list.length, keepSg = stg().cells;
+        await t.tap("SEQ");
+        stg().cells = cs(16, [[0, 0, 60], [4, 0, M.OFF]]); M.version++;   /* (notes on the stage, resting in CONTROL mode) */
+        await t.tap("REC"); await t.sleep(600); t.frame();
+        const recNo = LS().list.length === n0 && sc().control && t.leds[B.REC] === 0;
+        await t.tap("SEQ");
+        stg().cells = keepSg; M.version++;
+        ok(recNo, "CONTROL mode: REC refused, the resting stage kept as it is (no loop made), REC dark");
+        setLoops([mkLoop({ cells: cs(16, [[0, 0, 60], [4, 0, M.OFF]]) }), mkLoop({ col: 1 })], 16);
+        await pick(0); await t.tap("SEQ"); t.frame();     /* (CONTROL: the foot the selected loop's notes, the play line) */
+        let whites = 0, noteC = 0, empty = 0;
+        const selL = LS().list[sc().sel];
+        for (let x = 0; x < 240; x++) {
+            whites += t.px(x, 197) === c565(D.WHITE);
+            noteC += !!selL && t.px(x, 199) === c565(M.LOOP_COLS[selL.col % 12]);
+            empty += t.px(x, 199) === c565(D.DEEP + D.DGREY);
+        }
+        ok(sc().control && noteC > 0 && empty > 0 && whites === 2,
+           "CONTROL mode's foot: the selected loop's notes over the length (in its colour, the empty rows deep grey), the play line 2 px wide over it");
+        setLoops([], 16);
+        await t.sleep(2100);                               /* (KEYS: CONTROL gone) */
+        await t.key(U.BLACK[6]);
+        const pitNo = U.toastNow() !== "ALL LOOPS ON" && U.toastNow() !== "ALL LOOPS OFF";
+        await t.tap("SEQ");
+        ok(pitNo, "CONTROL mode with no loops: PIT does nothing");
         setLoops([mkLoop({ shift: 3, muted: true }), mkLoop({ shift: 3, col: 1 })], 16);
         await pick(2); t.frame();
         const shiftIn = (y, c) => { for (let yy = y; yy < y + 12; yy++) for (let x = 118; x < 166; x++) if (t.px(x, yy) === c565(c)) return true; return false; };

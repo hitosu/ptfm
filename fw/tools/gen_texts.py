@@ -110,76 +110,9 @@ def help_pages():
     return own, shared
 
 
-def help_readings():
-    """{key: its reading}, as the help draws them (ui_dlg.c's READ_KEY and READ_TXT)"""
-    with open(os.path.join(CORE, "ui", "ui_dlg.c")) as f:
-        c = f.read()
-    keys = re.findall(r'"([A-Z0-9]+)"', re.search(r"READ_KEY\[\d+\] = \{([^}]*)\}", c).group(1))
-    txts = re.findall(r'TX\("([^"]*)"\)', re.search(r"READ_TXT\[\d+\] = \{([\s\S]*?)\};", c).group(1))
-    if len(keys) != len(txts):
-        sys.exit("gen_texts: ui_dlg.c's READ_KEY and READ_TXT differ in length")
-    return dict(zip(keys, txts))
-
-
-def help_drawn(line, read, named, seen=None):
-    """a help line as drawn (ui_dlg.c help_line): the marks' brackets gone, a reading written after its key kept, a
-    {KEY*}'s added where this help has not named the key yet; named: the keys named so far, updated; seen: each mention
-    of a key with a reading appended, (key, its reading drawn, the line as drawn up to it ending in `+`)"""
-    out, i = "", 0
-    while i < len(line):
-        ch = line[i]
-        if ch not in "{[":
-            out += ch
-            i += 1
-            continue
-        e = line.index("}" if ch == "{" else "]", i)
-        name, i = line[i + 1:e], e + 1
-        auto = name.endswith("*")
-        name = name.rstrip("*")
-        held = out.rstrip().endswith("+")
-        out += name
-        r = " (%s)" % read[name] if ch == "{" and name in read else None
-        drawn = False
-        if r and auto and name not in named:
-            out += r
-            named.add(name)
-            drawn = True
-        elif r and line.startswith(r, i):
-            out += r
-            named.add(name)
-            i += len(r)
-            drawn = True
-        if r and seen is not None:
-            seen.append((name, drawn, held))
-    return out
-
-
-READ_FIRST = ("ENV", "SEQ", "ARP")      # readings given at the key's first mention (help.md's Readings)
-SCREEN_KEYS = ("OP1", "OP2", "OP3", "OP4", "OP5", "OP6", "PIT", "MONO", "POLY")   # theirs on the shared SCREENS page
-
-
-def reading_bad(screen, k, line, mine, name, drawn, held, counts):
-    """a mention's reading out of its place (help.md's Readings), or None: ENV's, SEQ's and ARP's at the key's first
-    mention and at no later one; LFO's (only where it clears) and the screen keys' at most once, the screen keys' only
-    on the shared pages. The hold lines: ARP's reading is allowed again, not required, wherever ARP's mark comes right
-    after a `+` (held: the line as drawn up to the mark ends in `+`, spaces aside: `+ {ARP}`, `HOLD {FX} + {ARP}`), and
-    such a reading counts for no other. line: the line as drawn, named in the message; counts: per key, its mentions so
-    far and the readings drawn, updated"""
-    c = counts.setdefault(name, [0, 0])
-    first = c[0] == 0
-    c[0] += 1
-    hold = name == "ARP" and held
-    at = "%s's help page %d, %r" % (screen, k + 1, line)
-    if first and name in READ_FIRST and not drawn:
-        return "%s: %s's first mention, without its reading" % (at, name)
-    if drawn and not hold:
-        c[1] += 1
-        again = not first if name in READ_FIRST else c[1] > 1
-        if again:
-            return "%s: %s's reading again (once, at its first mention)" % (at, name)
-    if drawn and mine and name in SCREEN_KEYS:
-        return "%s: %s's reading on the screen's own page (the SCREENS page gives it)" % (at, name)
-    return None
+def help_drawn(line):
+    """a help line as drawn (ui_dlg.c help_line): the marks' brackets gone"""
+    return re.sub(r"[{}\[\]]", "", line)
 
 
 def merge(s, a, b, new):
@@ -535,22 +468,15 @@ def main():
         for k, p in enumerate(pages + shared):
             if p.count("\n") + 1 > 17:
                 sys.exit("gen_texts: %s's help page %d: %d lines (17 at most)" % (screen, k + 1, p.count("\n") + 1))
-    # ... and every line 40 characters as drawn, with the readings it gets in that screen's page order; each reading in
-    # its place there (reading_bad)
-    read = help_readings()
+    # ... and every line 40 characters as drawn; a key's mark its label alone (no readings: specs/ui/help.md)
     for screen, pages in own:
-        named, counts = set(), {}
         for k, p in enumerate(shared + pages if screen == "STATUS" else pages + shared):
-            mine = k >= len(shared) if screen == "STATUS" else k < len(pages)
             for ln in p.split("\n"):
-                seen = []
-                d = help_drawn(ln, read, named, seen)
+                d = help_drawn(ln)
                 if len(d) > 40:
                     sys.exit("gen_texts: %s's help page %d: %d characters as drawn: %s" % (screen, k + 1, len(d), d))
-                for name, drawn, held in seen:
-                    bad = reading_bad(screen, k, d, mine, name, drawn, held, counts)
-                    if bad:
-                        sys.exit("gen_texts: " + bad)
+                if re.search(r"\{[^}]*\*\}", ln):
+                    sys.exit("gen_texts: %s's help page %d: a key marked for a reading (none now): %s" % (screen, k + 1, ln))
     for t in texts:
         bad = set(t) - FONT_CHARS - {"\n"}
         if bad:

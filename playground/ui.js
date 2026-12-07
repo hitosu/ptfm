@@ -37,7 +37,7 @@ PTFM.ui = (function () {
         place: 0xF000,
         pattern: M.EDITOR_PATTERN,                           /* (the EDITOR's: its own at first) */
         mutes: new Array(16).fill(false), solo: -1,
-        version: "1.1", dev: true,                           /* (fw/VERSION's number, checked by checks.js; the playground a dev build) */
+        version: "1.2", dev: true,                           /* (fw/VERSION's number, checked by checks.js; the playground a dev build) */
     };
     U.now = () => performance.now();
     U.set = k => M.state.settings[k];
@@ -845,9 +845,21 @@ PTFM.ui = (function () {
     const seqSwitches = c => (!c.lock || c.lock === "white") && !loopsKeys();
     function homeSwitch(c, b) {
         if ((b !== B.SEQ && b !== B.ARP) || !seqSwitches(c)) return false;
-        const k = b === B.SEQ ? 1 : 2;
+        const k = b === B.SEQ ? 1 : 2, was = c.solo;
         c.solo = c.solo === k || (c.solo & k & 2) ? 0 : k;
+        if (was === 1 && !c.solo && solosMute()) c.solo = 1;   /* (refused: still SOLO, as heard) */
         return true;
+    }
+    /* a solo on here: HOME's combination opens in SOLO (its white keys act on what is heard) */
+    const soloOn = () => U.screen.soloed ? U.screen.soloed() : U.solo >= 0;
+    /* SEQ from SOLO back to MUTE: a solo becomes mutes at once, as heard (every track but the soloed one muted, no solo
+     * left); LOOPS its loops', DJ each deck's */
+    function solosMute() {
+        if (U.screen.solosMute) return U.screen.solosMute();
+        if (U.solo < 0) return;
+        for (let t = 0; t < U.mutes.length; t++) U.mutes[t] = t !== U.solo;
+        U.solo = -1;
+        PTFM.player.mutesChanged();
     }
     /* the black keys' screens, two a line by the keys' order, each as printed: `OP1: SONGS  OP2: EDITOR`
      * (the current screen white; a screen not built yet is left out) */
@@ -886,7 +898,7 @@ PTFM.ui = (function () {
      * button that is no member closes it and goes on to do its own job (passes) */
     function openHome() {
         U.open({
-            kind: "home", opener: B.HOME, keep: true, passes: true, lock: null, solo: 0, at: U.now(),
+            kind: "home", opener: B.HOME, keep: true, passes: true, lock: null, solo: soloOn() ? 1 : 0, at: U.now(),
             knob() {},
             tap(b) {
                 if (b === B.LFO && member(this, "lfo")) { U.close(this); U.openHelp(); return true; }
@@ -1208,6 +1220,8 @@ PTFM.ui = (function () {
         /* DJ: then its LFO pads by key (scr-dj.js lfoLayer) */
         [B.LFO]: () => () => ["HOME: HELP FOR THIS SCREEN"].concat(U.screen.lfoLayer ? U.screen.lfoLayer() : []),
         [B.ARP]: () => U.screen.arpLayer ? U.screen.arpLayer() : genericArp() ? ARP_LINES : null,
+        /* LOOPS: its keys as CONTROL mode's, once */
+        [B.SEQ]: () => U.screen.seqLayer ? U.screen.seqLayer() : null,
     };
 
     /* an overlay that captures the next FM-1 control (MIDI learn: specs/connections.md): it gets the
@@ -1346,6 +1360,7 @@ PTFM.ui = (function () {
         }
         closeCombos();
         held.set(b, { t, used: false });
+        if (b === B.HOME) held.get(b).solo = soloOn() ? 1 : 0;    /* (HOME's combination: in SOLO while a solo is on) */
         startHold(b);
         /* a screen's own holds (the EDITOR's pipette) only on the screen itself: under an
          * overlay, HOME's combination tapped open among them, the press is the overlay's (HOME, LFO: the help) */

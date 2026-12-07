@@ -186,7 +186,8 @@ of LOOPS under a number of its own, its solos too, to come back to later: STORE 
   stretch becomes what is played, silence included. **So in OVERWRITE a take goes as the line comes round,** unless
   REC has sent it; in OVERDUB it stays. **What EDIT or the pattern recorder put on the stage stays:** each leaves it in
   OVERDUB, switching OVERWRITE off if it was on. LFO does nothing in ADJUST, the pattern recorder and while the stage
-  is off. OVERWRITE on rests there, and outside LOOPS (FX too: the stage plays on, its notes kept), and goes on from
+  is off. OVERWRITE on rests there, in CONTROL mode (the stage resting: nothing of it erased), and outside LOOPS (FX
+  too: the stage plays on, its notes kept), and goes on from
   the line once back; stopped, it erases nothing (the line does not move).
 - **The stage's clear:** **EDIT held 2 s,** whatever HOLD DELAY says, so a slow tap never reaches it (let go sooner it is
   EDIT's tap; held on, the tap does not happen), **EDIT's tap on `+ NEW LOOP`** (it copies that silence, as EDIT copies a loop) and **SEL's CLEAR STAGE** ([below](#the-sel-menu)) empty the
@@ -572,9 +573,13 @@ close. With the stage off it opens, and its REC turns the stage on. Inside it, A
 
 **SEQ tapped switches the keys between PLAY (notes) and CONTROL** (`KEYS: CONTROL`, `KEYS: PLAY`), at its release; in
 CONTROL mode SEQ's place in the header reads `SEQ MUTE` or `SEQ SOLO` ([../frame.md](../frame.md#the-header)), the
-slots show their keys, and the hint line says `WHITE KEYS: MUTE  HELD: AT THE BAR` (`SOLO`). **SEQ held + a key** acts
-as CONTROL mode's key once, the keys staying in PLAY (SEQ's own tap then does not happen); while SEQ is held the slots
-and the hint line show as in CONTROL mode.
+slots, the overview and the stage give way to [CONTROL's view](#control-mode-the-view), the stage rests (not heard,
+its notes let go, the selected loop playing as itself; back in PLAY it plays again, as before), and the hint line says `WHITE KEYS: MUTE  HELD: AT THE BAR` (`SOLO`). **SEQ held + a key** acts
+as CONTROL mode's key once, the keys staying in PLAY (SEQ's own tap then does not happen). While SEQ is held the screen
+stays as it is (CONTROL's view comes only with CONTROL mode, at SEQ's tap; the stage plays on); past the hold delay SEQ's
+layer shows what its keys do (`HOLD SEQ +`: `WHITE KEY: MUTE, HELD: AT THE BAR` or `SOLO`, `OP1-OP5: QUANTIZE`,
+`PIT: ALL ON / ALL OFF`, `GLO: SOLO INSTEAD` or `MUTE INSTEAD`, `MONO, POLY: HOW THE KEYS PLAY`, `SEQ TAPPED:
+CONTROL MODE` or `PLAY MODE`), and let go after it, as after a key, SEQ does nothing.
 
 - **White keys 1-16: loops 1-16** in their order. In MUTE, a tap mutes or unmutes the loop at once; held past the hold
   delay ([../controls.md](../controls.md)), it waits for the next bar line, the slot showing a yellow `M` meanwhile. In
@@ -584,12 +589,16 @@ and the hint line show as in CONTROL mode.
   Stopped, both act at once. Mutes are saved with the loops; solos are not (none after a power-on,
   [../../files/loops.md](../../files/loops.md)), but a set keeps both ([below](#sets)). A key with no loop does nothing.
 - **Black keys, by their print:** OP1, OP2, OP3 QUANTIZE `2 ROWS`, `3 ROWS`, `4 ROWS`; OP4 `ROW`; OP5 `REAL TIME`
-  (`QUANTIZE: 2 ROWS`, ...); PIT all back on, every mute and solo cleared (`ALL LOOPS ON`); the key printed GLO MUTE
-  ↔ SOLO (`SEQ: MUTE`, `SEQ: SOLO`); MONO and POLY the keys' mode (`KEYS: MONO`, `KEYS: POLY`; the footer shows it).
+  (`QUANTIZE: 2 ROWS`, ...); PIT a switch: all back on, every mute and solo cleared (`ALL LOOPS ON`), or, when every
+  loop is on already, all off, every loop muted (`ALL LOOPS OFF`), the waits for the bar line dropped either way (no
+  loops: nothing; the edit memory refusing: its message, no other); the key printed GLO MUTE
+  ↔ SOLO (`SEQ: MUTE`, `SEQ: SOLO`), from SOLO to MUTE turning the solos into mutes at once, as heard: every loop
+  not soloed muted, the soloed ones on, no solo left (the waits for the bar line dropped); with no loop soloed yet, a solo
+  waiting for the bar line is called off (the mutes' waits kept); the edit memory refusing: its message, still SOLO; MONO and POLY the keys' mode (`KEYS: MONO`, `KEYS: POLY`; the footer shows it).
   OP6 and the unprinted key do nothing.
 - **HOME's combination,** on every screen ([../controls.md](../controls.md#homes-combination)): white key *n* mutes or
   unmutes loop *n* at once, held solos it, after SEQ solos (key 1 the first loop; a solo as CONTROL's, one loop at a
-  time).
+  time); SEQ back to MUTE turns a solo into mutes at once, as CONTROL's GLO does.
 - **A muted loop runs on silently,** in time; its slot is dark grey. So is a loop silenced by another's solo.
 - **Mutes are kept with the loops** (SAVE keeps them); solos are not, but in a set ([below](#sets)).
 
@@ -761,14 +770,15 @@ and the hint line show as in CONTROL mode.
 | K1-K4 | each its job from GLO: the selected loop's LEVEL, PAN, DUCK, CHORUS SEND, DELAY SEND or REVERB SEND (on `+ NEW LOOP` NEW's: the next loop's own, RAM's), TEMPO or VIEW; at first LEVEL, PAN, REVERB SEND, TEMPO; SEL held: a mix value by 16, TEMPO by 10 ([above](#k1-k4-view-and-adjust)). ADJUST: K1 a row, K2 a bar |
 | PLAY | at its press: stopped, the loops play from the play position, with loops or none (keys held, the stage on: they go on as the stage's from there, [above](#the-play-position-play-and-jumps)); armed, after COUNT-IN; playing, they stop and go back to the start. A song armed or recorded: RECORD LIVE's ([above](#record-live)) |
 | PLAY held | stop, back to the start ([../transport.md](../transport.md)); recording a song: the loops to their start |
-| REC | at its press: notes on the stage, sent where the selection is (a new loop on `+ NEW LOOP`, into the loop on a loop); the stage empty: stopped, arms (again: disarms), playing, refused; a send leaves the stage off; the stage off: turns it on and, stopped, arms (`STAGE ON: ARMED`; playing `STAGE ON`). A count-in: cancels it. RECORD LIVE armed: starts it. A song recording changes none of this. Each job done, nothing for 500 ms ([above](#rec-edit-and-the-arm)) |
+| REC | at its press: notes on the stage, sent where the selection is (a new loop on `+ NEW LOOP`, into the loop on a loop); the stage empty: stopped, arms (again: disarms), playing, refused; a send leaves the stage off; the stage off: turns it on and, stopped, arms (`STAGE ON: ARMED`; playing `STAGE ON`). A count-in: cancels it. RECORD LIVE armed: starts it. CONTROL mode: refused (the stage rests: nothing sent, nothing armed; ARP + REC's pattern recorder refused too). A song recording changes none of this. Each job done, nothing for 500 ms ([above](#rec-edit-and-the-arm)) |
 | LFO | at its release: OVERDUB and OVERWRITE switched (`OVERDUB`, `OVERWRITE`; ADJUST, the pattern recorder, the stage off: nothing; ALGORITHM turned or a key played while held: nothing) ([above](#the-stage)); held, stopped: ALGORITHM erases ([above](#lfo-held-erasing)) |
 | EDIT | the selected loop onto the stage, as heard, the stage on, in OVERDUB; on `+ NEW LOOP` the stage's clear ([above](#the-stage)) |
 | EDIT held | 2 s, whatever HOLD DELAY says: the stage's clear (`STAGE CLEARED`), on a loop and on `+ NEW LOOP`; its tap then does not happen, let go sooner it is the tap |
 | SEL held + EDIT | let go before HOLD DELAY: CUT HERE; held past it: REMOVE CUT ([above](#cut)); either order; SEL then opens no menu |
 | keys | PLAY mode: the keys' instrument, through the mix REC would put the stage in ([above](#the-instrument-and-mono-or-poly)); overdubbing the stage while the loops play (the stage off: heard at once in its sound, written nowhere); armed, the first starts them; stopped, the insert at the play position ([above](#the-insert); the stage off: played freely). CONTROL mode: [above](#control-mode-mutes-and-solos) |
 | SEQ | the keys: PLAY ↔ CONTROL, at its release |
-| SEQ held + a key | that key as in CONTROL mode, once: white keys mute or solo, OP1-OP5 QUANTIZE, PIT all on, GLO's key MUTE / SOLO, MONO or POLY the keys' mode |
+| SEQ held + a key | that key as in CONTROL mode, once: white keys mute or solo, OP1-OP5 QUANTIZE, PIT all on / all off, GLO's key MUTE / SOLO, MONO or POLY the keys' mode |
+| SEQ held | past the hold delay: its layer (what its keys do, [above](#control-mode-mutes-and-solos)), the screen as it is; let go: nothing |
 | ARP | the stage off and on (`STAGE OFF`, `STAGE ON`; [above](#the-stage)), at its tap, once the combination grace has passed with no REC |
 | ARP held | past the hold delay: its layer (`REC: RECORD PATTERN`); let go: nothing (no arpeggiator in LOOPS) |
 | ARP held + REC | the pattern recorder, at REC's release, REC's press doing none of its own jobs ([above](#the-pattern-recorder-arp)); SEL's RECORD PATTERN the same |
@@ -782,8 +792,8 @@ and the hint line show as in CONTROL mode.
 | HOME | HOME's combination, as on every screen ([above](#control-mode-mutes-and-solos)); a count-in: cancels it; ADJUST, MOVE: cancels it; a song armed: cancels it; a song recording: tapped, ends it, its last row the row HOME was pressed in ([above](#record-live)) |
 
 **The LEDs** ([../leds.md](../leds.md)):
-- **REC** blinking while armed, a song armed or a count-in runs; full while a song records or the stage holds notes
-  and is on (REC sends them); else dim.
+- **REC** blinking while armed, a song armed or a count-in runs; else dark in CONTROL mode (refused there); full while a
+  song records or the stage holds notes and is on (REC sends them); else dim.
 - **LFO** full while OVERWRITE is on (a mode), else dim.
 - **EDIT** dim on a loop; on `+ NEW LOOP` dim while the stage holds notes or is off (its tap clears it, on), else dark.
 - **SEQ** full in CONTROL mode or held, else dim. **ARP** full while the stage is on, dim while it is off. **ENV**
@@ -843,7 +853,7 @@ WHITE KEYS: MUTE  HELD: AT THE BAR         the hint line (only where a state cha
 | a song recording | 2, 19 ... | | T | [below](#a-song-recording) |
 | the line | 0, 31 | 240 × 1 | | |
 | slot *k* (0-3) | 0, `y = 33 + 32 k` | 228 × 29 | | the loop `top + k`, or `+ NEW LOOP` |
-| its number | 5, y + 8 | | S | `00`-`0F`; with the keys shown (CONTROL mode, SEQ held) ` 1`-`16`, `10`-`16` at 2 |
+| its number | 5, y + 8 | | S | `00`-`0F` |
 | its sound | 28, y | | T | the instrument's name, 9 characters |
 | its mode, repeats | 88, y; 100, y | | T | `P` POLY, `M` MONO; `X2`-`X9` while its base repeats, `X+` past 9; nothing when it plays once; `CUT` on a cut loop ([CUT](#cut)) |
 | its SHIFT | 118, y (124, y on a cut loop) | | T | `SHIFT +3`, `SHIFT -3` (the nearer way round; none at 0) |
@@ -915,7 +925,7 @@ Only where a state changes what the keys, REC or HOME do; empty otherwise (its r
 | a song counting in (RECORD LIVE) | `COUNTING IN: HOME CANCELS` (`COUNTING IN:` red, `HOME` yellow) |
 | a song armed (RECORD LIVE) | `SONG ARMED: A NOTE STARTS  HOME CANCELS` (`SONG ARMED:` red, `HOME` yellow); REC and PLAY start it too, as [above](#record-live) |
 | armed, not playing | `ARMED: A NOTE OR PLAY STARTS AT 2.4.3` (`ARMED:` red, `PLAY` yellow) |
-| CONTROL mode, SEQ held | `WHITE KEYS: MUTE  HELD: AT THE BAR` (`SOLO`) (`WHITE KEYS`, `HELD` yellow) |
+| CONTROL mode | `WHITE KEYS: MUTE  HELD: AT THE BAR` (`SOLO`) (`WHITE KEYS`, `HELD` yellow) |
 | the stage off (not while a song is armed or recorded: the keys write the song then) | `STAGE OFF: THE KEYS ARE NOT KEPT` (`STAGE OFF` cyan) |
 
 When several hold, the first in the table's order shows; its words not named yellow or red are light grey. OVERDUB and
@@ -931,7 +941,7 @@ OVERWRITE have no hint: the stage's title says which is on.
 - The header's `LOOPS` in the PLAY group's colour. The top line light grey; QUANTIZE cyan; `REC` dark grey, `ARMED` and
   `SONG` red; the beats deep green, the one playing yellow on the bar's first beat and green on the others; ADJUST's
   top line white.
-- A slot: its number cyan (dark grey silent, muted or silenced; with the keys shown, white), its sound in its colour
+- A slot: its number cyan (dark grey silent, muted or silenced), its sound in its colour
   (dark grey silenced; red when `STAGED`), its mode, repeats and SHIFT light grey (dark grey silenced); `STAGED` red,
   a waiting `M` / `S` yellow, `S` soloed yellow, `M` muted dark grey; its LEVEL light grey (dark grey where its notes
   are: silent, muted or silenced). The selected slot's box white; the line dark grey.
@@ -981,6 +991,55 @@ GLO: LENGTH, TEMPO, VIEW                   at 2, 124
 
 Colours: the five lines light grey, `PRESETS`, `ENV` and `GLO` yellow. With the stage off the lines at 82 and 94 read
 `THEY ARE NOT KEPT` and `REC: THE STAGE BACK ON` (the stage's title `STAGE OFF`, its right `REC: STAGE ON`).
+
+### CONTROL mode: the view
+
+In CONTROL mode the slots, the overview column and the stage (y 33-197) give way to the keys'
+view: what the black keys set, laid out as the keys sit (groups of three and two), a cap a key so each reads as its own,
+and a tile a white key. The stage has no part in
+CONTROL mode, so its room goes to the tiles, and it is not heard: it rests as while it is off (its notes let go, no loop
+stands silent for it; [CONTROL mode](#control-mode-mutes-and-solos)). The top line, the hint line and the footer stay; in
+the length's bar's place, the selected loop's notes over the whole length, with the play line.
+SELECT still picks the loop ([the loops](#the-loops)), shown by its tile's white frame. Loops 1-3 and 5 sound, 4 is
+muted, 6 is soloed, loop 3 selected, QUANTIZE ROW, MUTE, POLY:
+
+```
+LOOPS                    SEQ MUTE >  |##9
+120 BPM 4 BARS  Q ROW   REC     ## .. ..
+----------------------------------------
+2 ROWS|3 ROWS|4 ROWS  (ROW)|REAL     OP1-OP3 | OP4, OP5: QUANTIZE, the one set lit
+      |ALL ON|(MUTE)  (MONO)|POLY     PIT (lit while all are on, ALL OFF while all are off), the key
+----------------------------------------    printed GLO (always lit) | MONO, POLY (OP6 and the blank key none)
++---------++---------+#=========#+-------+ a tile a white key, 58 x 30 on black:
+|1        ||2        |#3        #|4     M| its number and its state;
+|SYN PIANO||FM BASS  |#KICK 909 #|HAT 16 | its loop's instrument, 9 characters
++---------++---------+#=========#+-------+ (# the selected loop's frame, white)
++---------++---------+ ...                 4 rows of 4, keys 1-16; a key with no loop: its frame and number only
+'  ##=#= ==##=|#=  '  ##=  ' ##=#= =  '   the selected loop's notes over the whole length, | the play line
+WHITE KEYS: MUTE  HELD: AT THE BAR         the hint line
+```
+
+| Element | x, y | w × h | Font | Shows |
+|---|---|---|---|---|
+| a black key's cap | x 0, 49, 98 (a group of three, 46 wide), 162, 202 (a group of two, 38 wide); y 34 (OP1-OP5), 50 (OP6-POLY) | 46 or 38 × 14 | | a filled cap: deep dark grey, or what is set's colour's deep shade; OP6 none |
+| its name | centred in it, y 36 / 52 | | T | `2 ROWS`, `3 ROWS`, `4 ROWS`, `ROW`, `REAL`; then `ALL ON` or `ALL OFF` (PIT), `MUTE` or `SOLO` (the key printed GLO), `MONO`, `POLY` |
+| the line | 0, 65 | 240 × 1 | | |
+| tile *k* (0-15) | `60 (k mod 4) + 1`, `68 + 32 ⌊k / 4⌋` | 58 × 30 | | white key *k* + 1's loop; a 1-px frame |
+| its number | x + 3, y + 3 | | T | `1`-`16` |
+| its state | right-aligned to x + 55, y + 3 | | T | `M` / `S` waiting for the bar line; `S` soloed; `M` muted; else nothing |
+| its instrument | x + 3, y + 16 | | T | the loop's instrument's name, 9 characters; none on a key with no loop |
+| the selected loop's notes | 2, 199 | 236 × 11 | | its strip over the whole length, condensed: pixel column *x* stands for rows ⌊x · length / 236⌋ up to the next column's (at least one), a lane's cell there the most any of those rows shows (sustain over attack over release over empty); its lanes placed as a slot's strip's; empty cells deep dark grey (a beat's first deep light grey when a row is 2 px or wider); a bar's start a light grey tick 1 × 2 over (y 196) and under (y 211) the strip; a cut loop's mark a line in its colour from y 196 to 212, the notes past it dimmed as in its slot; the play line white, 2 × 17 at y 196 (a cut loop: its own place). `+ NEW LOOP` selected: the empty strip |
+
+Colours: what is set is lit, its name in its colour on that colour's deep shade: the QUANTIZE set light cyan; `ALL ON`
+light green while every loop is on, `ALL OFF` light red while every loop is muted (no solo), neither: `ALL ON` unlit,
+what PIT does; `MUTE` white or `SOLO` yellow, always lit (it names the white keys' mode); the keys' `MONO` or `POLY`
+light magenta. What is not set: light grey on deep dark grey. No box. The line dark grey. A tile with a loop that
+sounds: filled with the loop's colour's deep shade, its instrument white (the most contrast on every colour's shade),
+its number light grey. Muted, or silenced by a solo: on black, its instrument in the loop's colour, its number dark
+grey. Its frame dark
+grey (yellow soloed); a waiting `M` / `S` and a soloed `S` yellow, a muted `M` dark grey. A key with no loop: on black,
+its frame deep dark grey, its number dark grey. **The selected loop's tile** (SELECT's; `+ NEW LOOP`: the key after the last loop's) framed white;
+soloed too, a yellow frame inside the white one.
 
 ### Armed, ADJUST, the stage off
 
@@ -1287,6 +1346,7 @@ is written whole again at SAVE, every part of it, though only its head changed.
   | `LOOP 03 MUTED`, `LOOP 03 ON`, `LOOP 03 SOLO`, `LOOP 03 SOLO OFF` | a white key in CONTROL mode or with SEQ held, HOME + white key |
   | `LOOP 03 MUTED AT THE BAR`, `LOOP 03 ON AT THE BAR`, `LOOP 03 SOLO AT THE BAR`, `LOOP 03 SOLO OFF AT THE BAR` | the same, held: waiting for the bar line |
   | `ALL LOOPS ON` | PIT in CONTROL mode or with SEQ held |
+  | `ALL LOOPS OFF` | the same, every loop on already: all muted |
   | `QUANTIZE: 2 ROWS` (`3 ROWS`, `4 ROWS`, `ROW`, `REAL TIME`) | OP1-OP5 in CONTROL mode or with SEQ held |
   | `SEQ: MUTE`, `SEQ: SOLO` | GLO's black key in CONTROL mode or with SEQ held |
   | `NO LOOPS YET` | RECORD LIVE, SAVE TO PATTERN or CLEAR LOOPS with no loops |
@@ -1317,80 +1377,59 @@ is written whole again at SAVE, every part of it, though only its head changed.
 
 ## Help
 
+HOME + LFO ([../help.md](../help.md)): three pages of its own, a cheat sheet, then the shared ones. The help
+draws the first page's last line, `PRESS HOME TO GET BACK`, itself; `{...}` a key, `[...]` a screen.
+
 ```
 [LOOPS]: A LOOP STATION
-{PLAY}: THE LOOPS GO ROUND THE LENGTH
-  (4 BARS AT FIRST; {GLO}: LENGTH)
-THE STAGE: ONE LOOP YOU PLAY OVER
-  AND OVER; NOTES ADD UP, NONE REMOVED
-  (A KEY HELD OVER A START MOVES IT ON)
-{REC}: THE STAGE ADDED ON + NEW LOOP,
-  OR INTO THE LOOP, THEN OFF; OFF: ON;
-  STOPPED, EMPTY OR OFF: IT ARMS
-{ARP} (AUTOMATIC REPEAT PROCEDURE):
-  THE STAGE OFF / ON; OFF: KEYS NOT KEPT
-{SELECT}: A LOOP, {EDIT}: IT ONTO THE STAGE
-  ON + NEW LOOP OR HELD 2S: CLEARS IT
-{LFO}: OVERDUB OR OVERWRITE, WHERE THE
-  LINE ERASES ALL IT PASSES
+{PLAY}:      PLAY / STOP, HELD: TO START
+{SELECT}:    A LOOP
+{REC}:       THE STAGE INTO A LOOP
+{ARP}:       THE STAGE ON / OFF
+{EDIT}:      THE LOOP ONTO THE STAGE
+           HELD 2 S: CLEARS IT
+{LFO}:       OVERDUB / OVERWRITE
+{ALGORITHM}: WHERE PLAY IS
+{SEL}+{ALGORITHM}: THE LOOP'S SHIFT
+{K1}-{K4}:     LEVEL PAN REVERB TEMPO
+{PRESETS}:   THE SOUND YOU PLAY
+{ENV}:       ITS CARTRIDGE
+HOLD {ENV}:  TAKE THE LOOP'S SOUND
+{SEQ}:       {KEYS}: NOTES OR CONTROL
 ```
 
 ```
-PLAYING: THE LOOPS AND THE KEYS
-{PLAY}: PLAY / STOP, HOLD: TO THE START
-{ALGORITHM}: WHERE PLAY IS, A ROW
-  PLAYING: A JUMP; HOLD {SEL}: THE SHIFT
-{K1}-{K4}: LEVEL, PAN, REVERB, TEMPO
-  ({GLO}: EACH KNOB'S JOB)
-{PRESETS}: THE SOUND YOU PLAY
-{ENV} (EXPLORE NAMED VAULTS): ITS
-  CARTRIDGE
-HOLD {ENV}: THE LOOP'S SOUND AS YOURS
-THE KEYS SOUND AT ONCE, KEPT QUANTIZED;
-  MONO ONE NOTE, POLY 4 AT MOST
-THE STAGE: PLAYS IN THE SOUND YOU PLAY
-{SEQ} (SHOW ELSE, QUICK): THE {KEYS}
-  PLAY NOTES, OR CONTROL THE LOOPS
-{HOME}, {WHITE KEY}: MUTE A LOOP
-  HELD: SOLO
+CONTROL, {SEQ}
+{WHITE KEY}: LOOP 1-16: MUTE / SOLO
+           HELD: AT THE BAR LINE
+{GLO}:       MUTE <> SOLO
+{PIT}:       ALL LOOPS ON / OFF
+{OP1}-{OP3}:   QUANTIZE 2 / 3 / 4 ROWS
+{OP4} {OP5}:   QUANTIZE ROW / REAL TIME
+{MONO} {POLY}: HOW THE {KEYS} PLAY
+{SEQ}+KEY:   ONCE, {KEYS} STAY NOTES
+{HOME}, {WHITE KEY}: MUTE, HELD: SOLO
+STOPPED
+{KEYS}:      NOTES IN, AS HELD
+{LFO}+{ALGORITHM}: ERASE NOTES
+{SEL}+{SELECT}: MOVE; {SEL}+{EDIT}: CUT
+{FX}:        THE LOOPS' EFFECTS
 ```
 
 ```
-CONTROL: THE {KEYS}
-{WHITE KEY}: LOOP 1-16, MUTE / SOLO
-  TAP: NOW, HOLD: AT THE BAR LINE
-{GLO} KEY: MUTE OR SOLO
-{PIT}: ALL LOOPS ON
-{OP1} {OP2} {OP3}: QUANTIZE 2, 3, 4 ROWS
-{OP4}: A ROW, {OP5}: REAL TIME
-{MONO}, {POLY}: HOW YOU PLAY AND KEEP
-  MONO: ONE NOTE, AS MONO LEGATO SAYS
-  POLY: UP TO 4 NOTES
-HOLD {SEQ} + A KEY: AS IN CONTROL
-RECORD LIVE ({SEL}): ALL THAT SOUNDS
-  GOES IN A SONG; {HOME} ENDS IT
-STOPPED: {KEYS} PUT NOTES IN, AS HELD
-HOLD {LFO} + {ALGORITHM}: ERASE NOTES
-HOLD {SEL}: {SELECT} MOVES, {EDIT} CUTS
-{FX}: THE LOOPS' EFFECTS
-```
-
-```
-HOLD {ARP} + {REC}: RECORD PATTERN
-  {SELECT}: ONE OF ITS 4 ROWS
-  {WHITE KEY}: A STEP, HOLD: A TIE
-  {K3} OR {SEL}, THEN A KEY: ITS NOTE
-  {K1} NOTE LENGTH, {K2} STEPS: A ROW
-  EACH; A ROW'S NEXT NOTE ENDS ITS LAST
-  {ARP}: THE PREVIEW ON / OFF
-  {REC}: ONTO THE STAGE, {HOME}: CLOSE
-{GLO}: TEMPO, SWING, LENGTH, GRID,
-  QUANTIZE, MONO LEGATO, COUNT-IN,
-  VIEW, K1-K4'S JOBS, A NEW LOOP'S MIX
-{SEL}: TAKE ITS INSTRUMENT, APPLY, ADJUST,
-  CUT, MOVE, QUANTIZE, DELETE, DOUBLE,
-  RECORD PATTERN, RECORD LIVE,
-  STORE AS A SET, LOAD A SET,
-  SAVE TO / LOAD FROM PATTERN,
-  CLEAR STAGE, CLEAR LOOPS, REVERT
+RECORD PATTERN, HOLD {ARP} + {REC}
+{SELECT}:    ONE OF ITS 4 ROWS
+{WHITE KEY}: A STEP, HELD: A TIE
+{K3} {SEL}:    THEN A KEY: ITS NOTE
+{K1} {K2}:     NOTE LENGTH, STEPS
+{ARP}:       THE PREVIEW
+{REC}:       ONTO THE STAGE
+MENUS
+{GLO}:       TEMPO, SWING, LENGTH, GRID,
+           QUANTIZE, LEGATO, COUNT-IN,
+           VIEW, KNOB JOBS, NEW'S MIX
+{SEL}:       INSTRUMENT, ADJUST, MOVE,
+           QUANTIZE, DELETE, DOUBLE,
+           RECORD PATTERN / LIVE, SETS,
+           PATTERNS, CLEAR, REVERT
 ```

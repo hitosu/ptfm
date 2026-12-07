@@ -740,6 +740,16 @@
             P.mutesChanged();
             U.toast(d.solo < 0 ? "SOLO OFF" : sideName(d) + " TRACK " + M.hex(t) + " SOLO");
         },
+        /* HOME, SEQ back to MUTE: each deck's solo its mutes, as heard */
+        soloed: () => [L(), R()].some(d => d && d.solo >= 0),   /* (either deck's: HOME's combination opens in SOLO) */
+        solosMute() {
+            for (const d of [L(), R()]) {
+                if (!d || d.solo < 0) continue;
+                for (let t = 0; t < d.mutes.length; t++) d.mutes[t] = t !== d.solo;
+                d.solo = -1;
+                P.mutesChanged();
+            }
+        },
         /* OCT-, OCT+ in HOME's combination (with the white keys): the tracks they mute, 00-07 or 08-0F, where a deck's
          * song has tracks that way; go: move there (else only whether it can). Nowhere to go: nothing, no message */
         homeOct(b, go) {

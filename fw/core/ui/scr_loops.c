@@ -436,8 +436,8 @@ static void stage_tell(void)
     s.inst.slot = (uint8_t)ui_cur.inst;
     s.mono = (uint8_t)loops_keys_mono();
     s.track = (uint8_t)target();
-    s.silent = (uint8_t)(stage_has() && !lp.off && on_loop() ? loops_sel() : 0xFF);
-    s.rest = lp.off;
+    s.silent = (uint8_t)(stage_has() && !lp.off && !lp.control && on_loop() ? loops_sel() : 0xFF);
+    s.rest = lp.off || lp.control;                      /* (CONTROL mode: no stage; the selected loop plays itself) */
     if (s.inst.cart != lp.tell.inst.cart || s.inst.slot != lp.tell.inst.slot || s.mono != lp.tell.mono) stop_writing();
     if (sf_cut() != lp.fcut) {                          /* (the stage's own rows changed: a cut, the selection: the keys
                                                          * stop writing, its line found again) */
@@ -755,7 +755,7 @@ static void stage_key_down(int n, int m)
 /* OVERWRITE at work, in place of OVERDUB (lp.over): on LOOPS itself, not with the stage off, in ADJUST or the pattern
  * recorder */
 extern const ui_screen_t SCR_LOOPS;
-static int overwrite_on(void) { return lp.over && ui_screen_now() == &SCR_LOOPS && !lp.off && !lp.adj && !lp_rec_on(); }
+static int overwrite_on(void) { return lp.over && ui_screen_now() == &SCR_LOOPS && !lp.off && !lp.control && !lp.adj && !lp_rec_on(); }
 /* its eraser from the line: the stage's row under it erased at once on every lane (a note from before cut there; what of
  * the stage sounds there stopped), then everything the line passes */
 static void start_eraser(const here_t *h)
@@ -1467,8 +1467,23 @@ static void waits_poll(void)
 static void waits_drop(void) { lp.wm = lp.ws = 0; lp.wsent = 0; }
 static int waiting(int i) { return lp.wm >> i & 1 ? 1 : lp.ws >> i & 1 ? 2 : 0; }   /* 1 a mute, 2 a solo */
 
+/* SOLO -> MUTE (CONTROL's GLO, HOME's SEQ): the solos become mutes, at once (every loop not soloed muted, no solo), as
+ * heard; the waits dropped. No solo yet: only the solos waiting for the bar line called off */
+static int solos_mute(void)                         /* 1: the edit memory refused (its message; the solos kept) */
+{
+    uint32_t s = loops_soloed_mask();
+    if (!s) {
+        if (lp.ws) { lp.ws = 0; waits_tell(); ui_dirty(); }
+        return 0;
+    }
+    if (set(loops_set_mutes(((1u << loops_n()) - 1u) & ~s, 0))) return 1;
+    waits_drop();
+    player_lp_mutes(loops_muted_mask(), loops_soloed_mask());
+    ui_dirty();
+    return 0;
+}
 /* CONTROL mode's keys: white keys the loops (a tap at once, held at the bar line), black keys by their print: OP1-OP5
- * QUANTIZE, PIT all back on, GLO MUTE / SOLO, MONO and POLY the keys' mode; OP6 and the blank key nothing */
+ * QUANTIZE, PIT all on / all off, GLO MUTE / SOLO, MONO and POLY the keys' mode; OP6 and the blank key nothing */
 static void control_key(int n, int down)
 {
     int wi = ui_white_index(n), bi = ui_black_index(n);
@@ -1481,12 +1496,17 @@ static void control_key(int n, int down)
     if (bi <= 4) {
         set(loops_set_quant(QKEY[bi]));
         ui_toast(ui_txt_t(TX("QUANTIZE: #"), T(QUANTS[QKEY[bi]])));
-    } else if (bi == 6) {                               /* PIT: all on */
+    } else if (bi == 6) {                               /* PIT: all on, or all off when all are on (the waits dropped) */
+        if (!loops_n()) return;                         /* (no loops: nothing to switch) */
+        int any = (loops_muted_mask() | loops_soloed_mask()) != 0, off = loops_n() && !any;
         waits_drop();
-        if (loops_muted_mask() | loops_soloed_mask()) set(loops_set_mutes(0, 0));
+        int no = (off || any) && set(loops_set_mutes(off ? (1u << loops_n()) - 1u : 0, 0));   /* (nothing to change: no
+                                                         * edit; refused: its message, the player told what stays) */
         player_lp_mutes(loops_muted_mask(), loops_soloed_mask());
-        ui_toast_t(TX("ALL LOOPS ON"));
+        ui_dirty();
+        if (!no) ui_toast_t(off ? TX("ALL LOOPS OFF") : TX("ALL LOOPS ON"));
     } else if (bi == 7) {
+        if (lp.solo && solos_mute()) return;            /* (refused: still SOLO, as heard) */
         lp.solo = !lp.solo;
         ui_toast(lp.solo ? T("SEQ: SOLO") : T("SEQ: MUTE"));
     } else if (bi == 8 || bi == 9) {                    /* (the keys' mode: how they play, how REC keeps the stage) */
@@ -1539,7 +1559,8 @@ static void mute_leds(uint8_t *keys)
 }
 static void mute_key(int t) { toggle(t, 0, 0); }        /* HOME's combination: at once, held (or after SEQ) a solo */
 static void solo_key(int t) { toggle(t, 1, 0); }
-static int keys_shown(void) { return lp.control || ui_held(B_SEQ); }   /* (the white keys mute: CONTROL, or SEQ held) */
+static int keys_shown(void) { return lp.control || ui_held(B_SEQ); }   /* (the white keys mute: CONTROL, or SEQ held; the
+                                                         * screen only CONTROL's: SEQ held shows its layer, seq_lines) */
 
 /* -------------------------------------------------------------------- the keys --- */
 /* PLAY mode: a song armed: the key starts it, its note the first; the stage off and the loops playing, or a song keeping
@@ -2565,8 +2586,8 @@ static void play_up(int used)
     lp.phold = 0;
 }
 /* a button held past the hold delay: PLAY stop, back to the start (BACK TO THE START; a song recording: the loops to
- * their start, the song going on); ENV the pipette; EDIT, after 2 s (.long_hold), the stage's clear; SEQ no layer (held: the
- * keys as in CONTROL mode); ARP its layer (REC: RECORD PATTERN, ui_dlg.c), let go nothing. LFO has no hold (.tap_now) */
+ * their start, the song going on); ENV the pipette; EDIT, after 2 s (.long_hold), the stage's clear; SEQ its layer (the
+ * keys as in CONTROL mode, once: seq_lines), let go nothing; ARP its layer (REC: RECORD PATTERN, ui_dlg.c), let go nothing. LFO has no hold (.tap_now) */
 static int hold(int b)
 {
     if (b == B_HOME) lp.hrow = -1;                      /* (HOME held: its combination, no tap) */
@@ -2581,7 +2602,7 @@ static int hold(int b)
     }
     if (b == B_ENV) { take_its(B_ENV); return 1; }
     if (b == B_EDIT) { sync(); stage_clear(B_EDIT); return 1; }
-    return b == B_SEQ;
+    return 0;
 }
 /* HOME's press, a song recording: the row a tap would end it in */
 static void press(int b)
@@ -2607,8 +2628,8 @@ static void stage_on_rec(void)
     else { lp.arm = ARM_WAIT; ui_toast_t(TX("STAGE ON: ARMED")); }
     ui_dirty();
 }
-/* REC at its press: a count-in cancelled; RECORD LIVE armed: it starts (the loops as they are); the stage off: it turns
- * on, nothing sent, and the loops stopped it arms (stage_on_rec); else the stage's (rec_press). Each job done, nothing
+/* REC at its press: a count-in cancelled; RECORD LIVE armed: it starts (the loops as they are); CONTROL mode: refused;
+ * the stage off: it turns on, nothing sent, and the loops stopped it arms (stage_on_rec); else the stage's (rec_press). Each job done, nothing
  * for 500 ms; a refused REC waits for nothing. (ARP held + REC: lp_rec_with, before any of this) */
 static void rec(void)
 {
@@ -2627,14 +2648,15 @@ static void rec(void)
     }
     if (lp.song == SG_ARMED) { if (!lp_rec_quiet() && song_start()) lp_rec_done(); return; }
     if (lp_rec_quiet()) return;
+    if (lp.control) { ui_refuse(B_REC); return; }       /* (CONTROL mode: the stage rests, REC keeps nothing) */
     if (lp.off && !lp.adj) { stage_on_rec(); lp_rec_done(); return; }
     if (rec_press()) lp_rec_done();
 }
 /* the pattern recorder opened (ARP held + REC, at REC's release; SEL's RECORD PATTERN): refused while armed and during a
- * count-in, the buttons it came from blinking (b2 < 0: one); with the stage off it opens, its REC turning the stage on */
+ * count-in and in CONTROL mode, the buttons it came from blinking (b2 < 0: one); with the stage off it opens, its REC turning the stage on */
 static void rec_open(int b1, int b2)
 {
-    if (lp.arm || counting()) {
+    if (lp.arm || counting() || lp.control) {          /* (CONTROL mode: the stage it fills rests) */
         ui_refuse(b1);
         if (b2 >= 0) ui_refuse(b2);
         return;
@@ -2712,7 +2734,13 @@ static int back(void)
 static int tap(int b)
 {
     sync();
-    if (b == B_SEQ) { lp.control = !lp.control; ui_toast(lp.control ? T("KEYS: CONTROL") : T("KEYS: PLAY")); return 1; }
+    if (b == B_SEQ) {                                   /* (CONTROL mode: the stage rests, its notes let go; back, it plays) */
+        lp.control = !lp.control;
+        if (lp.control) stop_writing();
+        stage_tell();
+        ui_toast(lp.control ? T("KEYS: CONTROL") : T("KEYS: PLAY"));
+        return 1;
+    }
     if (b == B_GLO) { props(); return 1; }
     if (b == B_ENV) { carts(); return 1; }
     if (b == B_SEL) { menu(); return 1; }
@@ -2734,7 +2762,8 @@ static int tap(int b)
 static int lit(int b)
 {
     if (b == B_REC) return lp.arm || (lp.song && lp.song != SG_ON) || counting() ? (ui_blink(250) ? LV_FULL : 0)
-                           : lp.song == SG_ON || (stage_has() && !lp.off) ? LV_FULL : LV_DIM;
+                           : lp.control ? 0 : lp.song == SG_ON || (stage_has() && !lp.off) ? LV_FULL : LV_DIM;   /* (CONTROL
+                                                         * mode: dark, REC refused) */
     if (b == B_LFO) return lp.over ? LV_FULL : LV_DIM;
     if (b == B_EDIT) return on_loop() || stage_has() || lp.off ? LV_DIM : 0;
     if (b == B_SEQ) return keys_shown() ? LV_FULL : LV_DIM;
@@ -2760,6 +2789,18 @@ static int key_leds(uint8_t *keys)
 }
 static const char *seq(void) { return lp.control ? (lp.solo ? T("SOLO") : T("MUTE")) : 0; }
 static const char *sub(void) { return lp.adj == 2 ? T("MOVE") : lp.adj ? T("ADJUST") : 0; }
+/* SEQ held's layer: a key as CONTROL mode's, once; SEQ's tap the mode */
+static int seq_lines(const char **lines, int max)
+{
+    static const txt_t L[6] = {TX("WHITE KEY: MUTE, HELD: AT THE BAR"), TX("OP1-OP5: QUANTIZE"), TX("PIT: ALL ON / ALL OFF"),
+                               TX("GLO: SOLO INSTEAD"), TX("MONO, POLY: HOW THE KEYS PLAY"), TX("SEQ TAPPED: CONTROL MODE")};
+    static const txt_t S[3] = {TX("WHITE KEY: SOLO, HELD: AT THE BAR"), TX("GLO: MUTE INSTEAD"), TX("SEQ TAPPED: PLAY MODE")};
+    int n = max < 6 ? max : 6;
+    for (int i = 0; i < n; i++)                         /* (each text drawn through T() once) */
+        lines[i] = T(lp.solo && i == 0 ? S[0] : lp.solo && i == 3 ? S[1] : lp.control && i == 5 ? S[2] : L[i]);
+    return n;
+}
+static int soloed(void) { return (loops_soloed_mask() | lp.ws) != 0; }   /* (a solo waiting for the bar line too) */
 static int sel_lines(const char **lines, int max)
 {
     static const txt_t L[4] = {TX("SELECT: MOVE THE LOOP"), TX("ALGORITHM: ITS SHIFT"), TX("EDIT: CUT HERE, HELD: NO CUT"),
@@ -3009,7 +3050,7 @@ static void top(const player_state_t *st)
     for (int k = 0; k < nb; k++) g_rect(194 + k * w, BODY_Y + 4, w - 2, 8, k == on ? (k ? C_GREEN : C_YELLOW) : C_DEEP + C_GREEN);
     g_hline(0, BODY_Y + 14, 240, C_DGREY);
 }
-static int staged(int i) { return stage_has() && !lp.off && i == loops_sel(); }   /* (the stage stands for it: silent) */
+static int staged(int i) { return stage_has() && !lp.off && !lp.control && i == loops_sel(); }   /* (the stage stands for it: silent) */
 /* a slot's LEVEL (loop i's; + NEW LOOP's the next loop's) in hex, as K1 and the MIXER show it, at the strip's right */
 static void level_text(int i, int y, int col)
 {
@@ -3018,14 +3059,13 @@ static void level_text(int i, int y, int col)
 }
 static int dr_at;                       /* (drawing: the loops' place counted from their start, across the length's end; stopped
                                          * the play position: where a cut loop's window is) */
-/* a loop's slot (y): its number in the gutter (with the keys shown: its key), its label line (sound, P / M, repeats or
+/* a loop's slot (y): its number in the gutter, its label line (sound, P / M, repeats or
  * CUT, SHIFT, its state), its strip; the stage standing for it: silent, grey, STAGED */
 static void loop_slot(int i, int y, const win_t *w, int play)
 {
-    int st = staged(i), dim = st || (loops_silent_mask() >> i & 1u), wt = waiting(i), ks = keys_shown(), sh = shift_signed(loops_shift(i));
+    int st = staged(i), dim = st || (loops_silent_mask() >> i & 1u), wt = waiting(i), sh = shift_signed(loops_shift(i));
     char b[20];
-    if (ks) ui_fmt(b, sizeof b, "%2d", i + 1); else strcpy(b, ui_hex2(i));
-    g_text(i >= 9 && ks ? 2 : 5, y + 8, &FONT_S, b, ks ? C_WHITE : dim ? C_DGREY : C_CYAN);
+    g_text(5, y + 8, &FONT_S, ui_hex2(i), dim ? C_DGREY : C_CYAN);
     inst_name(loops_inst(i), b);
     b[9] = 0;
     g_text(GX, y, &FONT_T, b, st ? C_RED : dim ? C_DGREY : LP_COL[loops_colour(i)]);
@@ -3097,6 +3137,55 @@ static void overview(void)
     int shown = slots() - lp.top < 4 ? slots() - lp.top : 4;
     g_box(OV_X - 1, SLOT_Y + lp.top * 8 - 1, 11, shown * 8 + 2, C_WHITE);
 }
+/* CONTROL mode's view (SEQ tapped), over the slots, the overview and the stage: the black keys' setup as the
+ * keys sit (groups of 3 and 2), a cap a key, what is set lit in its colour (QUANTIZE light cyan, ALL ON light green, ALL
+ * OFF light red, MUTE white and SOLO yellow, always lit, MONO or POLY light magenta); then a tile a white key, 4 x 4: a
+ * sounding loop's on its colour's deep shade, its instrument white (the most contrast); a muted or silenced one's on
+ * black, its instrument in its colour; its key, its state (M, S; a wait yellow); its frame dark grey, yellow soloed,
+ * white on the selected loop (SELECT's); a key with no loop on black, its frame deep grey and its key only */
+static const uint8_t CV_X[5] = {0, 49, 98, 162, 202}, CV_W[5] = {46, 46, 46, 38, 38};
+static void cv_item(int k, int y, const char *s, int on, int col)   /* a black key's cap, its name centred: what is set
+                                                         * in its colour on that colour's deep shade, the rest light grey
+                                                         * on deep grey */
+{
+    int x = CV_X[k], w = CV_W[k];
+    g_rect(x, y - 2, w, 14, C_DEEP + (on ? col : C_DGREY));
+    g_text(x + (w - g_tw(&FONT_T, s)) / 2, y, &FONT_T, s, on ? col : C_LGREY);
+}
+static void control_view(void)
+{
+    static const txt_t Q[5] = {TX("2 ROWS"), TX("3 ROWS"), TX("4 ROWS"), TX("ROW"), TX("REAL")};
+    int n = loops_n(), sel = loops_sel();
+    uint32_t q = loops_silent_mask(), mu = loops_muted_mask(), so = loops_soloed_mask(), all = n ? (1u << n) - 1u : 0;
+    for (int k = 0; k < 5; k++) cv_item(k, 36, T(Q[k]), loops_quant() == QKEY[k], C_LCYAN);
+    int alloff = n && mu == all && !so, allon = n && !(mu | so);   /* (neither: ALL ON, unlit, what PIT does) */
+    cv_item(1, 52, alloff ? T("ALL OFF") : T("ALL ON"), alloff || allon, alloff ? C_LRED : C_LGREEN);
+    cv_item(2, 52, lp.solo ? T("SOLO") : T("MUTE"), 1, lp.solo ? C_YELLOW : C_WHITE);   /* (the mode: always lit) */
+    cv_item(3, 52, T("MONO"), loops_keys_mono(), C_LMAGENTA);
+    cv_item(4, 52, T("POLY"), !loops_keys_mono(), C_LMAGENTA);
+    g_hline(0, 65, 240, C_DGREY);
+    char b[24];
+    for (int i = 0; i < 16; i++) {
+        int x = 60 * (i & 3) + 1, y = 68 + 32 * (i >> 2), wt;
+        ui_fmt(b, sizeof b, "%d", i + 1);
+        if (i >= n) {
+            g_box(x, y, 58, 30, i == sel ? C_WHITE : C_DEEP + C_DGREY);
+            g_text(x + 3, y + 3, &FONT_T, b, C_DGREY);
+            continue;
+        }
+        int dim = q >> i & 1u, sol = loops_soloed(i);
+        if (!dim) g_rect(x, y, 58, 30, C_DEEP + LP_COL[loops_colour(i)]);   /* (sounding: its colour's deep shade) */
+        g_box(x, y, 58, 30, i == sel ? C_WHITE : sol ? C_YELLOW : C_DGREY);
+        if (i == sel && sol) g_box(x + 1, y + 1, 56, 28, C_YELLOW);
+        g_text(x + 3, y + 3, &FONT_T, b, dim ? C_DGREY : C_LGREY);
+        wt = waiting(i);
+        const char *s = wt ? (wt == 1 ? T("M") : T("S")) : sol ? T("S") : loops_muted(i) ? T("M") : 0;
+        if (s) g_text_r(x + 55, y + 3, &FONT_T, s, wt || sol ? C_YELLOW : C_DGREY);
+        inst_name(loops_inst(i), b);
+        b[9] = 0;
+        g_text(x + 3, y + 16, &FONT_T, b, dim ? LP_COL[loops_colour(i)] : C_WHITE);
+    }
+}
 /* THE STAGE, a panel of its own in a dark grey frame: STAGE and its mode on the frame's top edge (OVERDUB in the stage's
  * colour, OVERWRITE red, then a dim LFO where LFO switches them; OFF while the stage is off), where REC sends it at the right
  * (off: REC: STAGE ON, as that is what REC does then); one strip, a little taller than a loop's, its notes as they play (MONO:
@@ -3158,6 +3247,48 @@ static void stage_draw(int y0, int sh, const win_t *w, int play, int on)
     strip(GRID, m ? 1 : lanes, ry, sh, w, scol, play, cut, cut ? now : -1);
 }
 /* the length's bar: a segment a bar with its number (white in view, dark grey out of it), the play position's tick */
+/* CONTROL mode's foot, in the length's bar's place: the selected loop's notes over the whole length, condensed (a pixel
+ * column the rows it covers, a note in any of them shown), its lanes as a slot's; each bar's start a tick over and under
+ * it; a cut loop's mark, its notes past it dimmed; the play line white, 2 px wide, over and under it (a cut loop: its own
+ * place). + NEW LOOP selected: the empty strip */
+#define MX 2
+#define MW 236
+static void mini_strip(int y, int h, int play)
+{
+    int len = loops_rows(), br = loops_bar_rows(), rpb = loops_rpb(), sel = loops_sel(), lanes = 1, col = C_DGREY, cut = 0;
+    const uint8_t *g = 0;
+    if (!g_shown(y - 3, h + 6)) return;
+    if (sel < loops_n()) {
+        const span_t *sv = spans + sc.at[sel];
+        int ns = sc.n[sel];
+        if (ns == 0xFF) { sv = (const span_t *)(void *)ui_scratch; ns = decode_loop(sel, loops_ticks(), (span_t *)(void *)ui_scratch, UI_SCRATCH_HALF / 4); }
+        grid(sv, ns < 0 ? 0 : ns, loops_base(sel), loops_repeats(sel), loops_shift(sel), rel_of(loops_inst(sel)));
+        g = GRID;
+        lanes = loops_lanes(sel);
+        cut = loops_cut(sel);
+        col = loops_silent_mask() >> sel & 1u ? C_DGREY : LP_COL[loops_colour(sel)];
+    }
+    int n = ui_clamp(lanes, 1, 4), each = (h - (n - 1)) / n, gap, top;
+    if (each < 1) each = 1;
+    top = h - n * each - (n - 1);
+    gap = n > 1 && (top & 1) && top >= n - 1 ? 2 : 1;
+    top = (top - (gap - 1) * (n - 1)) >> 1;
+    if (top < 0) top = 0;
+    for (int x = 0; x < MW; x++) {
+        int r0 = x * len / MW, r1 = (x + 1) * len / MW, past = cut && r0 >= cut;
+        if (r1 <= r0) r1 = r0 + 1;
+        int bg = len * 2 <= MW && r0 % rpb == 0 ? C_DEEP + C_LGREY : C_DEEP + C_DGREY;   /* (a beat's first, cells wide enough) */
+        for (int k = 0; k < n; k++) {
+            int s = 0;
+            for (int r = r0; g && r < r1; r++) if (g[r * 4 + k] > s) s = g[r * 4 + k];
+            g_vline(MX + x, y + top + k * (each + gap), each,
+                    s == 3 ? (past ? C_DGREY : col) : s ? (past ? C_DEEP + C_DGREY : C_DEEP + col) : bg);
+        }
+    }
+    for (int r = 0; r < len; r += br) { int x = MX + r * MW / len; g_vline(x, y - 3, 2, C_LGREY); g_vline(x, y + h + 1, 2, C_LGREY); }
+    if (cut) g_vline(MX + cut * MW / len, y - 3, h + 6, col);
+    g_rect(MX + (cut ? dr_at % cut : play) * MW / len, y - 3, 2, h + 6, C_WHITE);
+}
 static void length_bar(int y, const win_t *w, int play)
 {
     int len = loops_rows(), br = loops_bar_rows();
@@ -3190,7 +3321,7 @@ static void hint(int y, int play, int on)
         bar_beat(bb, play);
         ui_fmt(at, sizeof at, "%s %s", T(" STARTS AT"), bb);
         RUN(T("ARMED: "), C_RED); RUN(T("A NOTE OR "), G); RUN(T("PLAY"), Y); RUN(at, G);
-    } else if (keys_shown()) { RUN(T("WHITE KEYS"), Y); RUN(lp.solo ? T(": SOLO  ") : T(": MUTE  "), G); RUN(T("HELD"), Y); RUN(T(": AT THE BAR"), G); }
+    } else if (lp.control) { RUN(T("WHITE KEYS"), Y); RUN(lp.solo ? T(": SOLO  ") : T(": MUTE  "), G); RUN(T("HELD"), Y); RUN(T(": AT THE BAR"), G); }
     else if (lp.off && !lp.song) { RUN(T("STAGE OFF"), C_CYAN); RUN(T(": THE KEYS ARE NOT KEPT"), G); }
 #undef RUN
     if (n) g_runs(2, y, &FONT_T, r, n);
@@ -3208,14 +3339,17 @@ static void draw(void)
     dr_at = play + (on && st.lp_rest != 1 && st.lp_rest != 2 ? st.lp_pass * loops_rows() : 0);
     win_t w = window(play);
     spans_keep(loops_ticks());
-    for (int k = 0; k < 4; k++) {
-        int i = lp.top + k, y = SLOT_Y + k * SLOT_H;
-        if (i >= slots()) break;
-        if (i < n) loop_slot(i, y, &w, play); else new_slot(y);
-        if (i == loops_sel()) g_box(0, y - 1, 228, 30, C_WHITE);
+    if (lp.control) control_view();                     /* (CONTROL mode: the keys' view) */
+    else {
+        for (int k = 0; k < 4; k++) {
+            int i = lp.top + k, y = SLOT_Y + k * SLOT_H;
+            if (i >= slots()) break;
+            if (i < n) loop_slot(i, y, &w, play); else new_slot(y);
+            if (i == loops_sel()) g_box(0, y - 1, 228, 30, C_WHITE);
+        }
+        overview();
     }
-    overview();
-    if (!n) {                                           /* no loops yet: how the first comes */
+    if (!n && !lp.control) {                                             /* no loops yet: how the first comes */
         g_text(2, 70, &FONT_T, T("PLAY, THEN PLAY NOTES:"), C_LGREY);   /* (the stage off: what it means then) */
         g_text(2, 82, &FONT_T, lp.off ? T("THEY ARE NOT KEPT") : T("THEY GO ON THE STAGE"), C_LGREY);
         g_text(2, 94, &FONT_T, lp.off ? T("REC: THE STAGE BACK ON") : T("REC KEEPS THE STAGE AS A LOOP"), C_LGREY);
@@ -3224,8 +3358,9 @@ static void draw(void)
         ui_hints(2, 112, P);
         ui_hints(2, 124, G);
     }
-    stage_draw(162, 19, &w, play, on);
-    length_bar(199, &w, play);
+    if (!lp.control) stage_draw(162, 19, &w, play, on);   /* (CONTROL's view: no stage, its tiles in its room) */
+    if (lp.control) mini_strip(199, 11, play);         /* (CONTROL: the selected loop's notes, the whole length) */
+    else length_bar(199, &w, play);
     hint(214, play, on);
 }
 static const char *footer(uint8_t *col)
@@ -3281,9 +3416,9 @@ const ui_screen_t SCR_LOOPS = {
     .name = TX("LOOPS"), .group = G_PLAY,
     .does = BIT(B_GLO) | BIT(B_SEQ) | BIT(B_ENV) | BIT(B_SEL) | BIT(B_ARP) | BIT(B_REC) | BIT(B_EDIT) | BIT(B_LFO),
     .enter = enter, .leave = leave, .draw = draw, .sub = sub, .seq = seq, .footer = footer, .knob = knob, .tap = tap,
-    .key = key, .back = back, .lit = lit, .key_leds = key_leds, .sel_lines = sel_lines, .play_down = play_down,
+    .key = key, .back = back, .lit = lit, .key_leds = key_leds, .sel_lines = sel_lines, .seq_lines = seq_lines, .play_down = play_down,
     .play_up = play_up, .hold = hold, .rec = rec,
-    .press = press, .can_play = can_play, .tick = tick, .recording = rec_any, .mute_key = mute_key, .solo_key = solo_key,
+    .press = press, .can_play = can_play, .tick = tick, .recording = rec_any, .mute_key = mute_key, .solo_key = solo_key, .solos_mute = solos_mute, .soloed = soloed,
     .mute_leds = mute_leds, .own_arp = UI_ARP_PATTERN, .long_hold = B_EDIT, .tap_now = BIT(B_LFO), .editing = editing, .cursor = state_cursor, .transport = transport,
     .inst = keys_inst, .combo = combo, .has_combo = has_combo, .pressure = pressure,
 };

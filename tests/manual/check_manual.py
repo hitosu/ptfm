@@ -69,11 +69,12 @@ def _mark_key(name, after):
 
 def line_shortcuts(line, parent=None):
     """a help line's shortcuts: the keys named before each ':' (a line with none, all its keys); a part saying HOLD or
-    HELD with no key goes on from the line above (parent)"""
-    line = re.sub(r"\{GLO\}(?=: \[)", "{B-GLO}", line)        # (GLO opening a screen: the black key)
+    HELD with no key goes on from the line above (parent). The cheat sheet's notation: keys joined by '+' ({SEL}+{SELECT})
+    the first held, then the next; keys side by side ({K1} {K4}) alternatives, each its own"""
+    line = re.sub(r"\{GLO\}(?=:\s+\[)", "{B-GLO}", line)     # (GLO opening a screen: the black key)
     line = line.replace("BLACK {GLO}", "{B-GLO}")
     line = re.sub(r"\{K([1-4])\}-\{K([1-4])\}",
-                  lambda m: " ".join("{K%d}" % k for k in range(int(m.group(1)), int(m.group(2)) + 1)), line)
+                  lambda m: "".join("{K%d}" % k for k in range(int(m.group(1)), int(m.group(2)) + 1)), line)
     segs = line.split(":")
     parts = segs[:-1] if len(segs) > 1 else segs
     # each part's alternatives apart: ';' always, ' OR ' between keys, and a line without ':' a list at its commas
@@ -84,11 +85,11 @@ def line_shortcuts(line, parent=None):
                 pieces += re.split(r" OR (?=\{)", r)
     out = []
     for p in pieces:
-        keys = {_mark_key(m.group(1), p[m.end():]) for m in MARK.finditer(p)}
-        held = re.search(r"\b(HOLD|HELD)\b", p) is not None
-        if keys:
-            out.append(Shortcut(keys, held))
-        elif held and len(segs) > 1 and (out or parent is not None):
+        held = re.search(r"\b(HOLD|HELD)\b", p) is not None or "}+{" in p
+        alts = [a for a in re.split(r"(?<=\}) (?=\{)", p) if MARK.search(a)]
+        for a in alts:
+            out.append(Shortcut({_mark_key(m.group(1), a[m.end():]) for m in MARK.finditer(a)}, held))
+        if not alts and held and len(segs) > 1 and (out or parent is not None):
             out.append(Shortcut((out[-1] if out else parent).keys, True))
     return out
 

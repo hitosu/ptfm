@@ -49,6 +49,12 @@ check(cm.line_shortcuts("  HELD: SOLO", parent=S({"HOME", "WHITE KEY"}, False)) 
 check(cm.line_shortcuts("{ARP*} (AUTOMATIC REPEAT PROCEDURE): RECORD") == [S({"ARP"}, False)], "a key's reading")
 check(cm.line_shortcuts("{PLAY}: PLAY / PAUSE, HOLD: STOP", parent=S({"LFO"}, False)) ==
       [S({"PLAY"}, False), S({"PLAY"}, True)], "a HOLD part goes on from its own line's key")
+check(cm.line_shortcuts("{SEL}+{ALGORITHM}: THE LOOP'S SHIFT") == [S({"SEL", "ALGORITHM"}, True)], "+: the first held")
+check(cm.line_shortcuts("{K1} {K4}:     LEFT, RIGHT TEMPO") == [S({"K1"}, False), S({"K4"}, False)],
+      "keys side by side: alternatives")
+check(cm.line_shortcuts("HOLD {OP1} {OP6}: A DECK TO ITS START") == [S({"B:OP1"}, True), S({"B:OP6"}, True)],
+      "HOLD over alternatives")
+check(cm.line_shortcuts("{GLO}:       [STATUS]") == [S({"B:GLO"}, False)], "{GLO} padded before a screen: the black key")
 check(cm.line_shortcuts("{K1}-{K4}: LEVEL, PAN, DELAY, REVERB") == [S({"K1", "K2", "K3", "K4"}, False)], "K1-K4")
 check(cm.pick_template("LOOP 03", {"#", "LOOP %s"}) == "LOOP %s" and cm.pick_template("X", {"#"}) is None,
       "a template of placeholders alone is no message")

@@ -51,6 +51,7 @@ struct ui_screen {
     int (*lit)(int b);                  /* a button's LED here, 0-255, or LV_NONE */
     int (*key_leds)(uint8_t *keys);     /* the keys' LEDs (27 levels): 1 if it set them */
     int (*sel_lines)(const char **lines, int max);  /* SEL held's layer: the screen's own lines */
+    int (*seq_lines)(const char **lines, int max);  /* SEQ held's layer (LOOPS: its keys as CONTROL mode's, once); NULL none */
     int (*play_down)(void);             /* PLAY pressed here: 0 the transport's, 1 a hold of its own, 2 done */
     void (*play_up)(int used);
     void (*to_start)(void);             /* HOME + PLAY here (DJ: both decks back to their cues); NULL: the transport's */
@@ -71,6 +72,9 @@ struct ui_screen {
      * white key has acted (y, h), so what the keys mute stays in view */
     void (*mute_key)(int t);
     void (*solo_key)(int t);
+    int (*solos_mute)(void);            /* SEQ from SOLO back to MUTE: the screen's solos become mutes, as heard; 1 the
+                                         * edit memory refused, the solos kept (NULL: the tracks') */
+    int (*soloed)(void);                /* a solo on here (HOME's combination opens in SOLO then); NULL: the tracks' */
     void (*mute_leds)(uint8_t *keys);
     int (*home_area)(int *y, int *h);
     /* HOME + OCT- / OCT+, with the white keys (DJ: the tracks they reach): 1 there is somewhere to go that way

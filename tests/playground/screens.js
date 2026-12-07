@@ -109,8 +109,8 @@ module.exports = async t => {
      * the recorder still open (fw/tests/ui3_test.c the same) */
     const helpAt = at => t.top() === "help" && U.top().pageText() === at;
     await t.combo("HOME", "LFO"); t.shot("28q_loops_help_recorder");
-    t.ok(helpAt("1/10") && U.overlays.some(o => o.kind === "recorder"),
-         "LOOPS: HOME held + LFO in the pattern recorder: LOOPS' help over it, from its first page (1/10)");
+    t.ok(helpAt("1/8") && U.overlays.some(o => o.kind === "recorder"),
+         "LOOPS: HOME held + LFO in the pattern recorder: LOOPS' help over it, from its first page (1/8)");
     await t.tap("HOME");
     t.ok(t.top() === "recorder", "LOOPS: HOME closes that help: the pattern recorder again");
     await t.tap("HOME");                                          /* (the shots' own HOME, as before the help: it closes the
@@ -123,19 +123,19 @@ module.exports = async t => {
     /* the help from CONTROL mode (HOME tapped, then LFO): LOOPS' help from its first page; HOME closes it, CONTROL mode
      * still on */
     await t.tap("HOME"); await t.tap("LFO"); t.shot("28r_loops_help_control");
-    t.ok(helpAt("1/10") && U.screen.state().control, "LOOPS: HOME, LFO in CONTROL mode: LOOPS' help from its first page (1/10)");
+    t.ok(helpAt("1/8") && U.screen.state().control, "LOOPS: HOME, LFO in CONTROL mode: LOOPS' help from its first page (1/8)");
     await t.tap("HOME");
     t.ok(!t.top() && U.screen.state().control, "LOOPS: HOME closes that help: CONTROL mode still on");
     await t.key(U.WHITE[1]); await t.key(17); await t.tap("SEQ"); await t.sleep(2100);
     await t.tap("GLO"); t.shot("28f_loops_glo"); await t.tap("GLO");
     await t.turn("SELECT", -1); await t.tap("SEL"); t.shot("28g_loops_sel"); await t.tap("HOME");
-    /* the help (HOME + LFO): LOOPS' four pages of its own, then the shared ones (10 in all); the KNOBS page (9) with LFO's
-     * reading added, LOOPS' pages not having named it (specs/ui/help.md#readings) */
+    /* the help (HOME + LFO): LOOPS' three pages of its own, then the shared ones (8 in all); the BUTTONS AND KNOBS
+     * page (7) */
     await t.combo("HOME", "LFO");
-    t.ok(helpAt("1/10"), "LOOPS: HOME + LFO: the help, LOOPS' first page of 10 (4 of its own, 6 shared)");
-    for (let k = 0; k < 4; k++) { t.shot("28" + "lmno"[k] + "_loops_help" + (k + 1)); await t.turn("SELECT", 1); }
-    await t.turn("SELECT", 4);
-    t.ok(helpAt("9/10"), "LOOPS: the help's ninth page, KNOBS");
+    t.ok(helpAt("1/8"), "LOOPS: HOME + LFO: the help, LOOPS' first page of 8 (3 of its own, 5 shared)");
+    for (let k = 0; k < 3; k++) { t.shot("28" + "lmn"[k] + "_loops_help" + (k + 1)); await t.turn("SELECT", 1); }
+    await t.turn("SELECT", 3);
+    t.ok(helpAt("7/8"), "LOOPS: the help's seventh page, BUTTONS AND KNOBS");
     t.shot("28p_loops_help_knobs"); await t.tap("HOME");
     t.ok(!t.top(), "LOOPS: HOME closes the help");
     await t.tap("EDIT"); P.kept.loops.row = 0; await t.tap("PLAY"); await t.sleep(600);
@@ -235,9 +235,9 @@ module.exports = async t => {
     t.keyDown(U.WHITE[1]); await t.sleep(200); await t.key(1); t.shot("33i_dj_cue_play"); t.keyUp(U.WHITE[1]); await t.sleep(300);
     t.keyDown(U.WHITE[3]); await t.sleep(30); await t.turn("K1", 2); t.shot("33j_dj_move"); t.keyUp(U.WHITE[3]); await t.sleep(800);
     t.keyDown(U.WHITE[4]); await t.sleep(900); t.shot("33k_dj_brake"); t.keyUp(U.WHITE[4]); await t.sleep(300);
-    /* the help's four pages of its own */
+    /* the help's three pages of its own */
     await t.combo("HOME", "LFO");
-    for (let k = 0; k < 4; k++) { t.shot("33" + "lmno"[k] + "_dj_help" + (k + 1)); await t.turn("SELECT", 1); }
+    for (let k = 0; k < 3; k++) { t.shot("33" + "lmn"[k] + "_dj_help" + (k + 1)); await t.turn("SELECT", 1); }
     await t.tap("HOME");
     t.P.pause();
 };

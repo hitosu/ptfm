@@ -114,7 +114,7 @@
     /* the selected loop is silent while the stage holds notes (the stage is what REC would put in its place); with an
      * empty stage it sounds, and so it does while the stage is off. syncSilent: a loop falling silent lets its notes go at
      * once */
-    const silentNow = () => selLoop() && stageHas() && !st.off ? lp.sel : -1;
+    const silentNow = () => selLoop() && stageHas() && !st.off && !lp.control ? lp.sel : -1;   /* (CONTROL mode: no stage) */
     P.lpSilent = i => silentNow() === i;
     function syncSilent() {
         const s = silentNow();
@@ -199,7 +199,7 @@
      * a key is held, what its span replaces (POLY every lane, MONO its own) is not heard from its row on. Not heard while
      * it is off. Asked with the loops' pass and row, answered in the stage's own (sfFrom: over a cut loop its window's) */
     P.lpStagePlay = (q0, row0) => {
-        if (P.what !== "loops" || st.run !== P.lpRun() || st.off || !st.cells || st.cells.length !== LS().rows * 4) return null;
+        if (P.what !== "loops" || st.run !== P.lpRun() || st.off || lp.control || !st.cells || st.cells.length !== LS().rows * 4) return null;
         const { pass: q, row } = sfFrom(q0, row0);
         const held = liveKeys().map(k => k.rec).concat(st.erasers);
         const cells = stageNow(st.cells).map((c, k) => {
@@ -322,7 +322,7 @@
      * running into it cut where the line came in; what of the stage sounds there stops), while the notes played meanwhile
      * are written: that stretch becomes what is played, silence included. An eraser running with the line (st.erasers,
      * "LFO"); stopped, nothing (the line does not move) */
-    const overwriteOn = () => st.over && U.screen === U.screens.LOOPS && !st.off && !lp.adj && !prOpen();
+    const overwriteOn = () => st.over && U.screen === U.screens.LOOPS && !st.off && !lp.control && !lp.adj && !prOpen();
     /* OVERDUB (specs/ui/screens/loops.md#the-stage): a key holds its own lane alone and what was there stays: a note
      * sounding where it lands is cut there, a note starting while it is held has its start moved on with the key, put down
      * where it is let go (one it covers whole gone). OVERWRITE: a key clears every lane over its span, as ever */
@@ -1375,9 +1375,22 @@
         lp.pend.clear();
         for (const p of was) if (p.i !== i) { const q = Object.assign({}, p, { i: p.i > i ? p.i - 1 : p.i }); lp.pend.set(q.i + "/" + q.kind, q); }
     }
-    /* CONTROL mode's keys: white keys the loops (a tap at once, held at the bar line), black keys by their print: OP1-OP5
-     * QUANTIZE, PIT all back on, GLO MUTE / SOLO, MONO and POLY the next loops' mode */
+    /* SOLO -> MUTE (CONTROL's GLO, HOME's SEQ): the solos become mutes, at once (every loop not soloed muted, no solo), as
+     * heard; the waits dropped. No solo yet: only the solos waiting for the bar line called off. True: the edit memory
+     * refused (its message; the solos kept) */
+    function solosMute() {
+        if (!list().some(l => l.soloed)) {
+            for (const k of [...lp.pend.keys()]) if (k.endsWith("/solo")) lp.pend.delete(k);
+            return false;
+        }
+        if (!U.edit(() => { for (const l of LS().list) { l.muted = !l.soloed; l.soloed = false; } })) return true;
+        lp.pend.clear();
+        P.mutesChanged();
+        return false;
+    }
     const BLACK_PRINT = ["OP1", "OP2", "OP3", "OP4", "OP5", "OP6", "PIT", "GLO", "MONO", "POLY", ""];
+    /* CONTROL mode's keys: white keys the loops (a tap at once, held at the bar line), black keys by their print: OP1-OP5
+     * QUANTIZE, PIT all on / all off, GLO MUTE / SOLO, MONO and POLY the next loops' mode */
     function controlKey(n, down) {
         const wi = U.whiteIndex(n), bi = U.blackIndex(n), j = LS();
         if (wi >= 0) {
@@ -1399,12 +1412,16 @@
             const q = M.QUANTIZES[bi];
             if (j.quantize !== q) U.edit(() => { j.quantize = q; });
             U.toast("QUANTIZE: " + q);
-        } else if (pr === "PIT") {
-            if (list().some(l => l.muted || l.soloed)) U.edit(() => { for (const l of j.list) { l.muted = false; l.soloed = false; } });
+        } else if (pr === "PIT") {                         /* all on, or all off when all are on (the waits dropped) */
+            if (!list().length) return;                    /* (no loops: nothing to switch) */
+            const any = list().some(l => l.muted || l.soloed), off = list().length > 0 && !any;
             lp.pend.clear();
+            const no = (off || any) && !U.edit(() => { for (const l of j.list) { l.muted = off; l.soloed = false; } });   /* (nothing
+                                                               * to change: no edit; refused: its message) */
             P.mutesChanged();
-            U.toast("ALL LOOPS ON");
+            if (!no) U.toast(off ? "ALL LOOPS OFF" : "ALL LOOPS ON");
         } else if (pr === "GLO") {
+            if (lp.solo && solosMute()) return;            /* (refused: still SOLO, as heard) */
             lp.solo = !lp.solo;
             U.toast(lp.solo ? "SEQ: SOLO" : "SEQ: MUTE");
         } else if (pr === "MONO" || pr === "POLY") {           /* (the keys' mode: how they play, how REC keeps the stage) */
@@ -2373,11 +2390,11 @@
         P.noteOff("rv", t + Math.max(.15, P.rowSeconds() * (prLenRows() || 1)));   /* (heard NOTE LENGTH long; TO THE NEXT a row) */
     }
     function prSetNote(n) { pr.rows[pr.sel].note = U.clamp(n, 12, 127); prHear(pr.rows[pr.sel].note); }
-    /* it opens (ARP held + REC, at REC's release; SEL's RECORD PATTERN): refused while armed and during a count-in, the
-     * buttons it came from blinking; with the stage off it opens, its REC turning the stage on */
+    /* it opens (ARP held + REC, at REC's release; SEL's RECORD PATTERN): refused while armed, during a count-in and in
+     * CONTROL mode, the buttons it came from blinking; with the stage off it opens, its REC turning the stage on */
     function prStart(from) {
         const no = () => { for (const b of from) U.refuse(b); };
-        if (lp.arm || P.countingIn()) { no(); return; }
+        if (lp.arm || P.countingIn() || lp.control) { no(); return; }   /* (CONTROL mode: the stage it fills rests) */
         for (const r of pr.rows) { r.note = null; r.steps.fill(false); }   /* (clean every time: nothing of the last) */
         pr.sel = 0;
         pr.len = 16;
@@ -2734,17 +2751,17 @@
         for (let k = 0; k < nb; k++) D.rect(194 + k * w, Y0 + 4, w - 2, 8, k === on ? (k ? D.GREEN : D.YELLOW) : D.DEEP + D.GREEN);
         D.hline(0, Y0 + 14, 240, D.DGREY);
     }
-    const keysShown = () => lp.control || U.held(B.SEQ);   /* (the white keys mute: CONTROL mode, or SEQ held) */
+    const keysShown = () => lp.control || U.held(B.SEQ);   /* (the white keys mute: CONTROL mode, or SEQ held; the screen
+                                                           * only CONTROL's: SEQ held shows its layer, seqLayer) */
     /* the loops' place counted from their start, across the length's end (stopped: the play position), as drawn now:
      * where a cut loop's window is (draw) */
     let drAt = 0;
-    /* a loop's slot k (y): its number in the gutter (CONTROL mode: its key), its label line (sound, P / M, repeats or
+    /* a loop's slot k (y): its number in the gutter, its label line (sound, P / M, repeats or
      * CUT (a cut loop plays once), SHIFT, its state), its strip (a cut loop's mark, its notes past it dimmed, its own
      * place); selected while the stage holds notes: silent, grey, STAGED */
     function loopSlot(L, i, y, w, play) {
         const staged = silentNow() === i, dim = staged || silenced(L), wt = waiting(i), cut = cutOf(L);
-        D.text(i >= 9 && keysShown() ? 2 : 5, y + 8, F.S, keysShown() ? String(i + 1).padStart(2) : M.hex(i),   /* (keys 10-16 at 2) */
-               keysShown() ? D.WHITE : dim ? D.DGREY : D.CYAN);
+        D.text(5, y + 8, F.S, M.hex(i), dim ? D.DGREY : D.CYAN);
         D.text(GX, y, F.T, U.instName(L.inst).slice(0, 9), staged ? D.RED : dim ? D.DGREY : colOf(L));
         D.text(GX + 60, y, F.T, L.mono ? "M" : "P", dim ? D.DGREY : D.LGREY);
         if (cut) D.text(GX + 72, y, F.T, "CUT", dim ? D.DGREY : D.LGREY);
@@ -2797,6 +2814,46 @@
         }
         const shown = Math.min(4, slots() - lp.top);
         D.box(OV_X - 1, SLOT_Y + lp.top * 8 - 1, 11, shown * 8 + 2, D.WHITE);
+    }
+    /* CONTROL mode's view (SEQ tapped, or SEQ held), over the slots, the overview and the stage: the black keys' setup as
+     * the keys sit (groups of 3 and 2), a cap a key, what is set lit in its colour (QUANTIZE light cyan, ALL ON light
+     * green, ALL OFF light red, MUTE white and SOLO yellow, always lit, MONO or POLY light magenta); then a tile a white
+     * key, 4 x 4: a sounding loop's on its colour's deep shade, its instrument white (the most contrast); a muted or
+     * silenced one's on black, its instrument in its colour; its key, its state (M, S; a wait yellow); its frame dark
+     * grey, yellow soloed, white on the selected loop (SELECT's); a key with no loop on black, its frame deep grey and its
+     * key only */
+    const CV_X = [0, 49, 98, 162, 202], CV_W = [46, 46, 46, 38, 38];
+    function cvItem(k, y, s, on, col) {                    /* a black key's cap, its name centred: what is set in its colour
+                                                            * on that colour's deep shade, the rest light grey on deep grey */
+        const x = CV_X[k], w = CV_W[k];
+        D.rect(x, y - 2, w, 14, D.DEEP + (on ? col : D.DGREY));
+        D.text(x + ((w - D.tw(F.T, s)) >> 1), y, F.T, s, on ? col : D.LGREY);
+    }
+    function controlView() {
+        const j = LS(), L = list(), n = L.length;
+        ["2 ROWS", "3 ROWS", "4 ROWS", "ROW", "REAL"].forEach((s, k) => cvItem(k, 36, s, j.quantize === M.QUANTIZES[k], D.LCYAN));
+        const allOff = n > 0 && L.every(l => l.muted) && !L.some(l => l.soloed), allOn = n > 0 && !L.some(l => l.muted || l.soloed);
+        cvItem(1, 52, allOff ? "ALL OFF" : "ALL ON", allOff || allOn, allOff ? D.LRED : D.LGREEN);   /* (neither: ALL ON, unlit, what PIT does) */
+        cvItem(2, 52, lp.solo ? "SOLO" : "MUTE", true, lp.solo ? D.YELLOW : D.WHITE);   /* (the mode: always lit) */
+        cvItem(3, 52, "MONO", !!j.nextMono, D.LMAGENTA);
+        cvItem(4, 52, "POLY", !j.nextMono, D.LMAGENTA);
+        D.hline(0, 65, 240, D.DGREY);
+        for (let i = 0; i < 16; i++) {
+            const x = 60 * (i & 3) + 1, y = 68 + 32 * (i >> 2), b = String(i + 1);
+            if (i >= n) {
+                D.box(x, y, 58, 30, i === lp.sel ? D.WHITE : D.DEEP + D.DGREY);
+                D.text(x + 3, y + 3, F.T, b, D.DGREY);
+                continue;
+            }
+            const l = L[i], dim = silenced(l), wt = waiting(i);
+            if (!dim) D.rect(x, y, 58, 30, D.DEEP + colOf(l));   /* (sounding: its colour's deep shade) */
+            D.box(x, y, 58, 30, i === lp.sel ? D.WHITE : l.soloed ? D.YELLOW : D.DGREY);
+            if (i === lp.sel && l.soloed) D.box(x + 1, y + 1, 56, 28, D.YELLOW);
+            D.text(x + 3, y + 3, F.T, b, dim ? D.DGREY : D.LGREY);
+            const s = wt ? (wt === "mute" ? "M" : "S") : l.soloed ? "S" : l.muted ? "M" : null;
+            if (s) D.text(x + 55 - D.tw(F.T, s), y + 3, F.T, s, wt || l.soloed ? D.YELLOW : D.DGREY);
+            D.text(x + 3, y + 16, F.T, U.instName(l.inst).slice(0, 9), dim ? colOf(l) : D.WHITE);
+        }
     }
     /* the stage's title on its frame's top edge: STAGE and its mode (OVERDUB in the stage's colour, OVERWRITE red, then a
      * dim LFO where LFO switches them), OFF in its place while the stage is off; at the right where REC sends it (off: REC:
@@ -2857,6 +2914,28 @@
             }
         }
     }
+    /* CONTROL mode's foot, in the length's bar's place: the selected loop's notes over the whole length, condensed (a pixel
+     * column the rows it covers, a note in any of them shown), its lanes as a slot's; each bar's start a tick over and
+     * under it; a cut loop's mark, its notes past it dimmed; the play line white, 2 px wide, over and under it (a cut loop:
+     * its own place). + NEW LOOP selected: the empty strip */
+    const MX = 2, MW = 236;
+    function miniStrip(y, h, play) {
+        const len = LS().rows, bR = barRows(), rpb = LS().rpb, L = selLoop(), cut = L ? cutOf(L) : 0;
+        const g = L ? grid(L) : null, n = L ? U.clamp(L.lanes || 1, 1, 4) : 1, col = L && !silenced(L) ? colOf(L) : D.DGREY;
+        for (let x = 0; x < MW; x++) {
+            const r0 = Math.floor(x * len / MW), r1 = Math.max(r0 + 1, Math.floor((x + 1) * len / MW)), past = cut && r0 >= cut;
+            const bg = len * 2 <= MW && r0 % rpb === 0 ? D.DEEP + D.LGREY : D.DEEP + D.DGREY;   /* (a beat's first, cells wide enough) */
+            for (let k = 0; k < n; k++) {
+                const [ly, lh] = laneBox(h, n, k);
+                let s = 0;
+                if (g) for (let r = r0; r < r1; r++) s = Math.max(s, g[r * 4 + k]);
+                D.vline(MX + x, y + ly, lh, s === 3 ? (past ? D.DGREY : col) : s ? (past ? D.DEEP + D.DGREY : D.DEEP + col) : bg);
+            }
+        }
+        for (let r = 0; r < len; r += bR) { const x = MX + Math.floor(r * MW / len); D.vline(x, y - 3, 2, D.LGREY); D.vline(x, y + h + 1, 2, D.LGREY); }
+        if (cut) D.vline(MX + Math.floor(cut * MW / len), y - 3, h + 6, col);
+        D.rect(MX + Math.floor((cut ? drAt % cut : play) * MW / len), y - 3, 2, h + 6, D.WHITE);
+    }
     /* the length's bar: a segment a bar with its number (white in view, dark grey out of it), the play position's tick */
     function lengthBar(y, w, play) {
         const len = LS().rows, bR = barRows(), bars = len / bR;
@@ -2878,7 +2957,7 @@
         if (songArmed() && lp.song.state === "count") return [["COUNTING IN: ", D.RED], ["HOME", Y], [" CANCELS", G]];
         if (songArmed()) return [["SONG ARMED: ", D.RED], ["A NOTE STARTS  ", G], ["HOME", Y], [" CANCELS", G]];
         if (lp.arm && !playingHere()) return [["ARMED: ", D.RED], ["A NOTE OR ", G], ["PLAY", Y], [" STARTS AT " + barBeat(playRow()), G]];
-        if (keysShown()) return [["WHITE KEYS", Y], [lp.solo ? ": SOLO  " : ": MUTE  ", G], ["HELD", Y], [": AT THE BAR", G]];
+        if (lp.control) return [["WHITE KEYS", Y], [lp.solo ? ": SOLO  " : ": MUTE  ", G], ["HELD", Y], [": AT THE BAR", G]];
         if (st.off && !lp.song) return [["STAGE OFF", D.CYAN], [": THE KEYS ARE NOT KEPT", G]];
         return null;
     }
@@ -2891,22 +2970,27 @@
         top();
         const L = list(), n = L.length, w = win(), play = playRow(), h = playingHere() ? P.at() : null, rs = P.lpRestState();
         drAt = play + (h && h.pass != null && rs.on !== 1 && rs.on !== 2 ? h.pass * LS().rows : 0);
-        for (let k = 0; k < 4; k++) {
-            const i = lp.top + k, y = SLOT_Y + k * SLOT_H;
-            if (i >= slots()) break;
-            if (i < n) loopSlot(L[i], i, y, w, play); else newSlot(y);
-            if (i === lp.sel) D.box(0, y - 1, 228, 30, D.WHITE);
+        if (lp.control) controlView();                     /* (CONTROL mode: the keys' view) */
+        else {
+            for (let k = 0; k < 4; k++) {
+                const i = lp.top + k, y = SLOT_Y + k * SLOT_H;
+                if (i >= slots()) break;
+                if (i < n) loopSlot(L[i], i, y, w, play); else newSlot(y);
+                if (i === lp.sel) D.box(0, y - 1, 228, 30, D.WHITE);
+            }
+            overview();
         }
-        overview();
-        if (!n) {                                          /* no loops yet: how the first comes */
+        if (!n && !lp.control) {                                           /* no loops yet: how the first comes */
             (st.off ? [["PLAY, THEN PLAY NOTES:", G0], ["THEY ARE NOT KEPT", G0], ["REC: THE STAGE BACK ON", G0]]
                     : [["PLAY, THEN PLAY NOTES:", G0], ["THEY GO ON THE STAGE", G0], ["REC KEEPS THE STAGE AS A LOOP", G0]])
                 .forEach(([s, c], k) => D.text(2, 70 + 12 * k, F.T, s, c));
             D.runs(2, 112, F.T, [["PRESETS", D.YELLOW], [", ", D.LGREY], ["ENV", D.YELLOW], [": THE SOUND", D.LGREY]]);
             D.runs(2, 124, F.T, [["GLO", D.YELLOW], [": LENGTH, TEMPO, VIEW", D.LGREY]]);
         }
-        const hn = hint(), yb = stage(162, 19, w, play);  /* (the hint line's row kept free: nothing moves when it shows) */
-        lengthBar(yb + 3, w, play);
+        const hn = hint(), yb = lp.control ? 196 : stage(162, 19, w, play);   /* (the hint line's row kept free: nothing moves
+                                                           * when it shows; CONTROL's view: no stage, its tiles in its room) */
+        if (lp.control) miniStrip(yb + 3, 11, play);       /* (CONTROL: the selected loop's notes, the whole length) */
+        else lengthBar(yb + 3, w, play);
         if (hn) D.runs(2, 214, F.T, hn);
     }
     const G0 = D.LGREY;
@@ -2963,7 +3047,7 @@
              * LFO full while OVERWRITE is on (a mode), else dim; EDIT dim on a loop (it copies it onto the stage), on + NEW LOOP
              * dim while the stage holds notes or is off (its tap clears it, on), else dark; SEQ full in CONTROL mode or held;
              * ARP full while the stage is on, dim off */
-            if (b === B.REC) return lp.arm || songArmed() || P.countingIn() ? (U.blink(250) ? 1 : 0) : songOn() || (stageHas() && !st.off) ? 1 : .25;
+            if (b === B.REC) return lp.arm || songArmed() || P.countingIn() ? (U.blink(250) ? 1 : 0) : lp.control ? 0 : songOn() || (stageHas() && !st.off) ? 1 : .25;
             if (b === B.LFO) return st.over ? 1 : .25;
             if (b === B.EDIT) return selLoop() || stageHas() || st.off ? .25 : 0;
             if (b === B.SEQ) return keysShown() ? 1 : .25;
@@ -2972,11 +3056,11 @@
         },
         sub: () => lp.adj ? (lp.adj.move ? "MOVE" : "ADJUST") : null,   /* (the header's subpage while ADJUST or MOVE is open) */
         /* ENV held: the pipette (a shortcut; its tap the cartridge list); EDIT held 2 s (longHold): the stage's clear; SEQ
-         * held: the keys as in CONTROL mode (no layer); ARP held: its layer (arpLayer), let go nothing. LFO has no hold */
+         * held: its layer (seqLayer: the keys as in CONTROL mode, once), let go nothing; ARP held: its layer (arpLayer), let go
+         * nothing. LFO has no hold */
         hold(b, h) {
             if (b === B.ENV) { if (h && !U.top()) { h.used = true; takeItsInstrument(B.ENV); } return true; }
             if (b === B.EDIT && h) { if (!U.top()) { h.used = true; stageClear(B.EDIT); } return true; }
-            if (b === B.SEQ) { if (h) h.used = true; return true; }
             if (b === B.HOME) lp.hrow = null;              /* (HOME held: its combination, no tap) */
             return false;
         },
@@ -3046,7 +3130,7 @@
         },
         canPlay: () => true,                               /* (the loops play with none, over the length) */
         /* REC, at its press: a count-in cancelled; RECORD LIVE armed: it starts (the loops as they are); the stage off: it
-         * turns on, nothing sent, and the loops stopped it arms (stageOnRec); else the stage to LOOPS (recPress). Each job
+         * turns on, nothing sent, and the loops stopped it arms (stageOnRec); CONTROL mode: refused; else the stage to LOOPS (recPress). Each job
          * done, nothing for 500 ms (recQuiet); a refused REC waits for nothing. (ARP held + REC: recWith, before any of
          * this) */
         rec() {
@@ -3054,12 +3138,16 @@
             if (lp.song && lp.song.state === "armed") { if (!recQuiet() && songStart()) recDone(); return; }
             if (recQuiet()) return;
             if (lp.adj) { U.refuse(B.REC); return; }       /* (ADJUST: REC does nothing) */
+            if (lp.control) { U.refuse(B.REC); return; }   /* (CONTROL mode: the stage rests, REC keeps nothing) */
             if (st.off) { stageOnRec(); recDone(); return; }
             if (recPress()) recDone();
         },
         /* HOME's combination: white key n mutes loop n at once, held (or after SEQ) solos it */
         muteKey(wi) { toggle(wi, "mute", false); },
         soloKey(wi) { toggle(wi, "solo", false); },
+        solosMute,
+        soloed: () => list().some(l => l.soloed) || [...lp.pend.keys()].some(k => k.endsWith("/solo")),   /* (HOME's combination
+                                                           * opens in SOLO then; a solo waiting for the bar line too) */
         muteLeds: loopLeds,
         keyLeds(keys) {
             if (!keysShown()) return false;                /* PLAY mode: the keys light with their notes */
@@ -3072,6 +3160,10 @@
             });
             return true;
         },
+        /* SEQ held's layer: a key as CONTROL mode's, once; SEQ's tap the mode */
+        seqLayer: () => U.top() ? null : [lp.solo ? "WHITE KEY: SOLO, HELD: AT THE BAR" : "WHITE KEY: MUTE, HELD: AT THE BAR",
+            "OP1-OP5: QUANTIZE", "PIT: ALL ON / ALL OFF", lp.solo ? "GLO: MUTE INSTEAD" : "GLO: SOLO INSTEAD",
+            "MONO, POLY: HOW THE KEYS PLAY", lp.control ? "SEQ TAPPED: PLAY MODE" : "SEQ TAPPED: CONTROL MODE"],
         selLines: () => ["SELECT: MOVE THE LOOP", "ALGORITHM: ITS SHIFT", "EDIT: CUT HERE, HELD: NO CUT", "K1-K4: BIG STEPS"],
         /* SEL held + EDIT, either order, on the screen itself: CUT HERE, or held REMOVE CUT (cutCombo) */
         combo(m, b) {
@@ -3092,7 +3184,13 @@
             if (e >= E.K1 && e <= E.K4) knobTurn(e, s, coarse);
         },
         tap(b) {
-            if (b === B.SEQ) { lp.control = !lp.control; U.toast(lp.control ? "KEYS: CONTROL" : "KEYS: PLAY"); return true; }
+            if (b === B.SEQ) {                             /* (CONTROL mode: the stage rests, its notes let go; back, it plays) */
+                lp.control = !lp.control;
+                if (lp.control) { overdubTick(); stopWriting(); if (P.lpStageMute) P.lpStageMute(); }
+                syncSilent();
+                U.toast(lp.control ? "KEYS: CONTROL" : "KEYS: PLAY");
+                return true;
+            }
             if (b === B.GLO) { props(); return true; }
             if (b === B.ENV) { carts(); return true; }
             if (b === B.SEL) { menu(); return true; }

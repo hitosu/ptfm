@@ -1438,6 +1438,21 @@ static void solo_key(int t)
     dj_deck_mutes(d, k[DK_SOLO] == 0xFF ? (unsigned)(k[DK_MUTES] | k[DK_MUTES + 1] << 8) : ~(1u << tr) & 0xFFFFu);
     changed();
 }
+static int soloed(void) { return dj_deck(0)[DK_SOLO] != 0xFF || dj_deck(1)[DK_SOLO] != 0xFF; }   /* (either deck's) */
+static int solos_mute(void)                             /* HOME, SEQ back to MUTE: each deck's solo its mutes, as heard */
+{
+    for (int d = 0; d < 2; d++) {
+        uint8_t *k = dj_deck(d);
+        if (k[DK_SOLO] == 0xFF) continue;
+        unsigned m = ~(1u << k[DK_SOLO]) & 0xFFFFu;
+        k[DK_MUTES] = (uint8_t)m;
+        k[DK_MUTES + 1] = (uint8_t)(m >> 8);
+        k[DK_SOLO] = 0xFF;
+        dj_deck_mutes(d, m);
+        changed();
+    }
+    return 0;
+}
 
 /* --------------------------------------------------------------------- LEDs --- */
 /* LOAD's light: dim while it can take the highlighted song (one with positions), else dark (kept while the list and
@@ -1863,7 +1878,7 @@ const ui_screen_t SCR_DJ = {
     .name = TX("DJ"), .group = G_PLAY, .no_keyboard = 1,
     .does = BIT(B_SEQ) | BIT(B_LFO) | BIT(B_GLO) | BIT(B_ENV) | BIT(B_SEL),
     .enter = enter, .leave = leave, .draw = draw, .sub = sub, .footer = footer, .knob = knob, .tap = tap, .key = key,
-    .lit = lit, .key_leds = key_leds, .play_down = play_down, .can_play = can_play, .tick = tick, .mute_key = mute_key,
+    .lit = lit, .key_leds = key_leds, .play_down = play_down, .can_play = can_play, .tick = tick, .mute_key = mute_key, .solos_mute = solos_mute, .soloed = soloed,
     .solo_key = solo_key, .mute_leds = mute_leds, .home_oct = home_oct, .foot_hints = foot_hints, .layer_up = layer_up,
     .sel_lines = sel_lines, .own_arp = UI_ARP_NONE, .cursor = cursor, .transport = transport, .hold = hold,
     .to_start = to_cues,

@@ -1,10 +1,11 @@
 # Changelog
 
 What changes in PT/FM from one version to the next: the firmware, its pages (install, emulator, editor, manual,
-site) and the demo disk. Between releases the top section, **Next version**, collects the changes made since the last
-release; at a release it takes that version's number and date, and the first change after it starts a new Next version
-above it. A version is the firmware's: a change that leaves the firmware as it is (a page, the site, the manual) goes
-into the current version's section while no new firmware is on its way, and into Next version with it once one is.
+site) and the demo disk. Between releases the top section collects the changes made since the last release: titled
+**Next version** while its number is not known yet, by its number (`## 1.2`) once it is; at the release it gets its
+date, and the first change after it starts a new section above it. A version is the firmware's: a change that leaves
+the firmware as it is (a page, the site, the manual) goes into the released version's section while no new firmware
+is on its way, and into the new version's section with it once one is.
 Earlier changes are in the git history.
 
 Each change is one entry, its kind first:
@@ -13,6 +14,37 @@ Each change is one entry, its kind first:
 - **CHANGE:** something that works differently;
 - **BUG:** something fixed;
 - **REMOVED:** something taken out.
+
+## 1.2 (2026-12-07)
+
+- FEATURE: LOOPS' CONTROL mode has a screen of its own (SEQ tapped), in place of the loops' rows and the
+  stage: the black keys' setup as the keys sit, a cap a key, what is set lit in its colour (QUANTIZE, MUTE or SOLO,
+  MONO or POLY, ALL ON or ALL OFF), and a 4 × 4 grid, a tile a white key with its loop's instrument: on the loop's
+  colour while it sounds, black with the name in the loop's colour when muted or silenced, framed yellow when soloed, a yellow `M` or `S` while a change waits for the bar line. SELECT still picks
+  a loop, its tile framed white; under the tiles, the selected loop's notes over the whole length and the play line.
+- CHANGE: LOOPS: the stage is not heard in CONTROL mode; the selected loop plays as itself there, and the stage plays
+  again back in PLAY mode.
+- CHANGE: LOOPS, CONTROL mode: PIT is a switch. With a loop muted or soloed it brings every loop back on, as before
+  (`ALL LOOPS ON`); with every loop on it mutes them all (`ALL LOOPS OFF`).
+- CHANGE: The help (HOME + LFO) is a cheat sheet: a key, then what it does in a few words, the actions in one column;
+  39 pages in place of 50. Keys go by their labels alone: the readings (`AUTOMATIC REPEAT PROCEDURE` ...) are left to
+  the manual.
+- BUG: LOOPS, CONTROL mode: switching SOLO back to MUTE (the black key printed GLO) with a loop soloed left the white
+  keys unable to change anything. The solos now turn into mutes, as heard: every loop but the soloed muted.
+- CHANGE: HOME's combination: SEQ back to MUTE turns a solo into mutes, as heard (every other track muted, no solo
+  left), on every screen: the tracks, LOOPS' loops, each DJ deck's.
+- CHANGE: HOME's combination opens in SOLO while a solo is on (a track's, a loop's, a DJ deck's), so its white keys act on
+  what is heard.
+- CHANGE: LOOPS: SEQ held leaves the screen as it is (the stage shown and heard) and, past the hold delay, shows a layer
+  of what its keys do; let go after it or after a key, SEQ does nothing. CONTROL's screen comes only with CONTROL mode.
+- BUG: LOOPS: OVERWRITE went on erasing the stage in CONTROL mode, where the stage is not shown or heard.
+- BUG: LOOPS, CONTROL mode: a solo waiting for the bar line still landed after the black key printed GLO switched back
+  to MUTE.
+- BUG: LOOPS, CONTROL mode: PIT with no loops recorded an edit, and showed `ALL LOOPS ON` / `OFF` when the edit memory
+  refused the change. With no loops it does nothing now.
+- BUG: LOOPS, CONTROL mode: REC sent the resting stage, unseen and unheard, into a loop. REC (and ARP + REC's pattern
+  recorder) are refused in CONTROL mode, REC dark.
+- BUG: LOOPS, CONTROL mode: SOLO back to MUTE refused by a full edit memory still switched to MUTE, the solos kept.
 
 ## 1.1 (2026-12-04)
 

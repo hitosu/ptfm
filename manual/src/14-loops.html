@@ -315,7 +315,10 @@ menu's QUANTIZE moves a kept loop's notes onto a grid
 <p>In CONTROL mode the keys stop playing notes and become a mixer for the loops. Each white key is a loop: white key 1
 is the first loop, white key 16 the sixteenth.</p>
 <figure data-shot="loops-control"><figcaption>LOOPS in CONTROL mode. The header shows <b>SEQ SOLO</b>: the white keys
-solo. Loop 2 is soloed (<b>S</b>), so loop 1 is silent.</figcaption></figure>
+solo. At the top, what the black keys set, a cap a key, laid out as they sit: QUANTIZE ROW, SOLO and MONO lit in
+their colours. Below, a tile a white key: loop 2 is soloed (framed yellow, <b>S</b>) and sounds, on its colour; loop 1
+is silent, so black, its name in its colour; keys 3-16 have no loop yet, and the white frame on key 3 is the selection
+(+ NEW LOOP).</figcaption></figure>
 <ol class="steps">
 <li>Press <kbd>SEQ</kbd>. The FM-1 shows <samp class="msg">KEYS: CONTROL</samp> and the header reads
 <b>SEQ MUTE</b>.</li>
@@ -323,7 +326,15 @@ solo. Loop 2 is soloed (<b>S</b>), so loop 1 is silent.</figcaption></figure>
 (<samp class="msg" data-t="# ON">LOOP 02 ON</samp>) at once.</li>
 <li>Press <kbd>SEQ</kbd> again to play notes: <samp class="msg">KEYS: PLAY</samp>.</li>
 </ol>
-<p>Or hold <kbd>SEQ</kbd> and press a key: that key acts as in CONTROL mode once, and the keys stay playing notes.</p>
+<p>While CONTROL mode is on the loops' rows and the stage make way for the keys' own view: the black keys' setup on
+top, a cap a key as the keys sit, what is set lit in its colour; then sixteen tiles, one a white key, each with its
+loop's instrument: a loop that sounds on its colour, a muted or silenced one black with its name in its colour, a soloed
+one framed yellow. <kbd>SELECT</kbd> still picks a
+loop: its tile is framed white. Under the tiles a thin strip shows the selected loop's notes over the whole length,
+the white line where the loops play now. The stage is not heard in CONTROL mode, so the selected loop plays as itself; back to
+playing notes, the stage plays again.</p>
+<p>Or hold <kbd>SEQ</kbd> and press a key: that key acts as in CONTROL mode once, and the keys stay playing notes. The
+screen stays as it is; held a moment, SEQ shows what its keys do.</p>
 <p>Hold a white key a moment instead (longer than HOLD DELAY in SETTINGS) and the change waits for the next bar line
 (<samp class="msg" data-t="# MUTED AT THE BAR">LOOP 02 MUTED AT THE BAR</samp>); the loop shows a yellow <b>M</b>
 while it waits.</p>
@@ -345,8 +356,10 @@ off.</td></tr>
 rows.</td></tr>
 <tr><td><kbd class="b">OP4</kbd> <kbd class="b">OP5</kbd></td><td>QUANTIZE a row; REAL TIME.</td></tr>
 <tr><td><kbd class="b">PIT</kbd></td><td>Every loop back on: all mutes and the solo cleared
-(<samp class="msg">ALL LOOPS ON</samp>).</td></tr>
-<tr><td><kbd class="b">GLO</kbd></td><td>The white keys mute, or solo.</td></tr>
+(<samp class="msg">ALL LOOPS ON</samp>). When every loop is on already, every loop off
+(<samp class="msg">ALL LOOPS OFF</samp>).</td></tr>
+<tr><td><kbd class="b">GLO</kbd></td><td>The white keys mute, or solo. Back from SOLO to MUTE, a solo becomes mutes:
+every other loop muted, as you heard it.</td></tr>
 <tr><td><kbd class="b">MONO</kbd> <kbd class="b">POLY</kbd></td><td>How you play and keep: one note at a time, or up
 to 4 (<samp class="msg">KEYS: MONO</samp>, <samp class="msg">KEYS: POLY</samp>; the footer shows it).</td></tr>
 <tr><td><kbd>SEQ</kbd></td><td>Back to playing notes.</td></tr>
@@ -607,8 +620,9 @@ and written only by RECORD LIVE.</td></tr>
 <tr><td><kbd class="w">white key</kbd> held</td><td>The same at the next bar line.</td></tr>
 <tr><td><kbd class="b">OP1</kbd> <kbd class="b">OP2</kbd> <kbd class="b">OP3</kbd></td><td>QUANTIZE 2, 3 or 4 rows.</td></tr>
 <tr><td><kbd class="b">OP4</kbd> <kbd class="b">OP5</kbd></td><td>QUANTIZE a row; REAL TIME.</td></tr>
-<tr><td><kbd class="b">PIT</kbd></td><td>Every loop back on.</td></tr>
-<tr><td><kbd class="b">GLO</kbd></td><td>The white keys mute, or solo.</td></tr>
+<tr><td><kbd class="b">PIT</kbd></td><td>Every loop back on; with every loop on, every loop off.</td></tr>
+<tr><td><kbd class="b">GLO</kbd></td><td>The white keys mute, or solo. Back from SOLO to MUTE, a solo becomes mutes:
+every other loop muted, as you heard it.</td></tr>
 <tr><td><kbd class="b">MONO</kbd> <kbd class="b">POLY</kbd></td><td>How you play and keep: one note, or up to 4.</td></tr>
 </tbody>
 <thead><tr><th>Key</th><th>In ADJUST</th></tr></thead>

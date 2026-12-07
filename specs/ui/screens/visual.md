@@ -260,22 +260,16 @@ The dialogs' properties ([../dialogs.md](../dialogs.md#properties)), in S (a cha
 
 ## Help
 
-As the help shows it ([../help.md](../help.md)): `{...}` a key, `[...]` a screen. The help draws the
-last line, `PRESS HOME TO GET BACK`, itself. The shared pages follow.
+HOME + LFO ([../help.md](../help.md)): one page of its own, a cheat sheet, then the shared ones. The help
+draws the first page's last line, `PRESS HOME TO GET BACK`, itself; `{...}` a key, `[...]` a screen.
 
 ```
 [VISUAL]: SEE THE SOUND
-{SELECT} OR {SEQ} (SHOW ELSE, QUICK):
-  THE VIEWS, ONE AFTER ANOTHER
-  VOICES: A SCOPE FOR EACH VOICE
-  SCOPE: THE OUTPUT WAVE, LEFT, RIGHT
-  WAVE: THE LAST SECONDS, SCROLLING
-  SPECTRUM: BASS LEFT, TREBLE RIGHT
-  LEVELS: A METER FOR EACH TRACK
-  FOMA: INTO THE STARS
-{K1}: ZOOM IN TIME, ON SCOPE
-{K2}: MAKE IT TALLER OR FLATTER
-{GLO}: STEREO OR MONO VIEW, FREEZE
-{ARP} (AUTOMATIC REPEAT PROCEDURE):
-  ARPEGGIO; HELD: RHYTHM, ORDER, LATCH
+{SELECT}:    THE VIEWS ({SEQ} TOO):
+           VOICES, SCOPE, WAVE,
+           SPECTRUM, LEVELS, FOMA
+{K1}:        ZOOM IN TIME
+{K2}:        TALLER / FLATTER
+{GLO}:       STEREO, MONO, FREEZE
+{ARP}:       ARPEGGIO, HELD: ITS SETUP
 ```

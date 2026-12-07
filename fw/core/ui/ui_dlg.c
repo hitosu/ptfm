@@ -512,12 +512,6 @@ void ui_dlg_poll(void)
 }
 
 /* --------------------------------------------------------------- the help --- */
-/* readings of the keys whose names say little (help.md) */
-static const char *const READ_KEY[13] = {"LFO", "ENV", "SEQ", "ARP", "OP1", "OP2", "OP3", "OP4", "OP5", "PIT", "MONO", "POLY", "OP6"};
-static const txt_t READ_TXT[13] = {
-    TX("LEAVE FIELD OPEN"), TX("EXPLORE NAMED VAULTS"), TX("SHOW ELSE, QUICK"), TX("AUTOMATIC REPEAT PROCEDURE"), TX("OPEN PAGE 1"),
-    TX("OPEN PAGE 2"), TX("OPEN PAGE 3"), TX("OPEN PAGE 4"), TX("OPEN PAGE 5"), TX("PICTURES IN TIME"), TX("MY OWN NERDY OPTIONS"),
-    TX("PARTY ON, LOOP YOURSELF"), TX("OPEN PAGE 6")};
 static int screen_col(const char *n)
 {
     static const char *const S[10] = {"SONGS", "EDITOR", "INSTRUMENTS", "PLAYBACK", "FX", "LOOPS", "DJ", "VISUAL", "STATUS", "SETTINGS"};
@@ -525,7 +519,7 @@ static int screen_col(const char *n)
     for (int i = 0; i < 10; i++) if (!strcmp(S[i], n)) return C[i];
     return C_LGREY;
 }
-typedef struct { uint16_t pages[24]; int n; uint16_t named; int page; } help_t;
+typedef struct { uint16_t pages[24]; int n; int page; } help_t;
 static help_t help_s;
 static int help_title(const char *s, int len, int first)
 {
@@ -540,14 +534,14 @@ static int help_title(const char *s, int len, int first)
     return 1;
 }
 static int isup(char c) { return c >= 'A' && c <= 'Z'; }
-/* one line of the help as runs, drawn at y (draw 0: only the readings it names, into *named) */
-static void help_line(const char *s, int len, int first, int y, uint16_t *named, int draw)
+/* one line of the help as runs, drawn at y (keys by their labels alone: no readings, specs/ui/help.md) */
+static void help_line(const char *s, int len, int first, int y)
 {
     int x = 0, title = help_title(s, len, first), base = title ? C_CYAN : C_LGREY, i = 0;
     char piece[48];
     int np = 0;
-#define FLUSH() do { if (np) { piece[np] = 0; if (draw) x = g_text(x, y, &FONT_T, piece, base); else x += np * 6; np = 0; } } while (0)
-#define PUT(str, col) do { if (draw) x = g_text(x, y, &FONT_T, str, col); else x += (int)strlen(str) * 6; } while (0)
+#define FLUSH() do { if (np) { piece[np] = 0; x = g_text(x, y, &FONT_T, piece, base); np = 0; } } while (0)
+#define PUT(str, col) do { x = g_text(x, y, &FONT_T, str, col); } while (0)
     while (i < len) {
         char ch = s[i];
         if (ch == '{' || ch == '[') {
@@ -561,18 +555,7 @@ static void help_line(const char *s, int len, int first, int y, uint16_t *named,
             FLUSH();
             i = (int)(e - s) + 1;
             if (ch == '[') { PUT(name, screen_col(name)); continue; }
-            int autor = nl && name[nl - 1] == '*';
-            if (autor) name[--nl] = 0;
             PUT(name, C_YELLOW);
-            int r = -1;
-            for (int k = 0; k < 13; k++) if (!strcmp(READ_KEY[k], name)) r = k;
-            if (r >= 0) {
-                char rd[32];
-                ui_fmt(rd, sizeof rd, " (%s)", T(READ_TXT[r]));
-                int rl = (int)strlen(rd);
-                if (autor && !(*named >> r & 1)) { PUT(rd, C_DGREY); *named |= (uint16_t)(1u << r); continue; }
-                if (len - i >= rl && !memcmp(s + i, rd, (size_t)rl)) { PUT(rd, C_DGREY); *named |= (uint16_t)(1u << r); i += rl; }
-            }
             continue;
         }
         if (len - i >= 3 && !memcmp(s + i, "RED", 3) && !(i + 3 < len && isup(s[i + 3])) && !(i > 0 && isup(s[i - 1]))) {
@@ -589,7 +572,7 @@ static void help_line(const char *s, int len, int first, int y, uint16_t *named,
 #undef PUT
 }
 /* a page's lines; the first page padded to 16 lines, then PRESS HOME TO GET BACK */
-static void help_page(int k, uint16_t *named, int draw)
+static void help_page(int k)
 {
     char *text = (char *)ui_scratch;                    /* (the page unpacked: 17 lines of 40 at most) */
     txt_unpack(help_s.pages[k], text, UI_SCRATCH);
@@ -598,12 +581,12 @@ static void help_page(int k, uint16_t *named, int draw)
     while (*p) {
         const char *e = strchr(p, '\n');
         int len = e ? (int)(e - p) : (int)strlen(p);
-        help_line(p, len, line == 0, BODY_Y + 2 + line * 12, named, draw);
+        help_line(p, len, line == 0, BODY_Y + 2 + line * 12);
         line++;
         p += len + (e ? 1 : 0);
         if (!e) break;
     }
-    if (k == 0 && draw) {
+    if (k == 0) {
         g_run_t r[3] = {{T("PRESS "), C_LGREY}, {T("HOME"), C_YELLOW}, {T(" TO GET BACK"), C_LGREY}};
         g_runs(0, BODY_Y + 2 + 16 * 12, &FONT_T, r, 3);
     }
@@ -618,9 +601,7 @@ static void help_draw(ui_overlay_t *o)
 {
     (void)o;
     g_rect(0, BODY_Y, 240, BODY_H, C_BLACK);
-    uint16_t named = 0;
-    for (int k = 0; k < help_s.page; k++) help_page(k, &named, 0);  /* readings already named on pages before */
-    help_page(help_s.page, &named, 1);
+    help_page(help_s.page);
 }
 const char *ui_help_page_text(ui_overlay_t *help, char *buf)
 {
@@ -708,7 +689,7 @@ void ui_open_home(void)
                       .draw = home_draw};
     ui_open(&o);
     c = ui_home_combo();
-    if (c) { c->lock = 0; c->solo = 0; c->closed = 0; c->at = ui_now(); c->is_ov = 1; }
+    if (c) { c->lock = 0; c->solo = (uint8_t)ui_solo_on(); c->closed = 0; c->at = ui_now(); c->is_ov = 1; }
 }
 
 static int8_t layers[4];
@@ -801,6 +782,14 @@ static int layer_lines(int b, g_run_t (*lines)[UI_LINE_RUNS], int *nr, int max)
         ui_key_line(lines[2], &nr[2], T("K1: HOW MANY NOTES LATCH"));
         ui_key_line(lines[3], &nr[3], T("LFO: LET THE LATCHED NOTES GO"));
         return 4;
+    case B_SEQ:                                         /* LOOPS: its keys as CONTROL mode's, once; on the screen itself */
+        if (o || !s->seq_lines) return 0;
+        {
+            const char *l[8];
+            int k = s->seq_lines(l, max);
+            for (; n < k; n++) ui_key_line(lines[n], &nr[n], l[n]);
+        }
+        return n;
     case B_GLO:                                         /* GLO + PRESETS (screens/instruments.md#favorites) */
         if (!ui_glo_fav_here()) return 0;
         ui_key_line(lines[0], &nr[0], T("PRESETS: A FAVORITE, ONCE"));

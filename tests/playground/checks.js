@@ -185,7 +185,23 @@ module.exports = async t => {
     await t.key(4);
     ok(backToMute && U.muted(2) && t.top() === "home", "... SEQ after a white key acted: still switches, back to mute (a white key mutes)");
     U.mutes.fill(false); P.mutesChanged();
+    await t.tap("SEQ"); await t.key(4);
+    const so2 = U.solo === 2;
+    await t.tap("SEQ");
+    ok(so2 && U.solo === -1 && U.mutes.every((m, k) => m === (k !== 2)) && t.top() === "home",
+       "... SEQ back to MUTE with a track soloed: the solo becomes mutes, as heard (every other track muted, no solo)");
+    U.mutes.fill(false); P.mutesChanged();
     await t.tap("HOME");
+    U.solo = 5; P.mutesChanged();
+    await t.tap("HOME"); t.frame();
+    ok(t.top() === "home" && hc().solo === 1 && t.leds[11] === 1 && U.homeLines(hc()).includes("WHITE KEY: SOLO A TRACK"),
+       "HOME tapped open with a track soloed: in SOLO (its white keys act on what is heard)");
+    await t.tap("HOME");
+    t.down("HOME"); await t.sleep(U.set("HOLD DELAY") + 120);
+    const heldSolo = !!U.home() && U.home().solo === 1 && U.homeLines(U.home()).includes("WHITE KEY: SOLO A TRACK");
+    t.up("HOME"); await t.sleep(200);
+    ok(heldSolo, "HOME held with a track soloed: in SOLO too");
+    U.solo = -1; P.mutesChanged();
     await t.tap("HOME"); await t.tap("LFO");
     ok(t.top() === "help", "HOME, LFO: the help");
     await t.tap("HOME");

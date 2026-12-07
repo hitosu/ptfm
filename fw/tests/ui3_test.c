@@ -1572,10 +1572,10 @@ static void loops_as_playground(void)
      * the recorder still open */
     press(B_HOME); tap(B_LFO); release(B_HOME);
     shot("28q_loops_help_recorder");
-    check(help_at("1/10") && lp_rec_on(), "LOOPS: HOME held + LFO in the pattern recorder: LOOPS' help over it, from its "
-          "first page (1/10)");
+    check(help_at("1/8") && lp_rec_on(), "LOOPS: HOME held + LFO in the pattern recorder: LOOPS' help over it, from its "
+          "first page (1/8)");
     tap(B_HOME);
-    check(!help_at("1/10") && lp_rec_on() && ui_top() && ui_top()->kind == OV_OTHER,
+    check(!help_at("1/8") && lp_rec_on() && ui_top() && ui_top()->kind == OV_OTHER,
           "LOOPS: HOME closes that help: the pattern recorder again");
     tap(B_HOME);                                        /* (the shots' own HOME, as before the help: it closes the
                                                          * pattern recorder) */
@@ -1592,7 +1592,7 @@ static void loops_as_playground(void)
      * still on */
     tap(B_HOME); tap(B_LFO);
     shot("28r_loops_help_control");
-    check(help_at("1/10") && (lp_cur(3) & 4), "LOOPS: HOME, LFO in CONTROL mode: LOOPS' help from its first page (1/10)");
+    check(help_at("1/8") && (lp_cur(3) & 4), "LOOPS: HOME, LFO in CONTROL mode: LOOPS' help from its first page (1/8)");
     tap(B_HOME);
     check(!ui_top() && (lp_cur(3) & 4), "LOOPS: HOME closes that help: CONTROL mode still on");
     key(UI_WHITE[1], 1); key(UI_WHITE[1], 0); key(17, 1); key(17, 0); tap(B_SEQ); run(2100);
@@ -1603,18 +1603,18 @@ static void loops_as_playground(void)
     tap(B_SEL);
     shot("28g_loops_sel");
     tap(B_HOME);
-    /* the help (HOME + LFO): LOOPS' four pages of its own, then the shared ones (10 in all); the KNOBS page (9) with
-     * LFO's reading added, LOOPS' pages not having named it (specs/ui/help.md#readings) */
+    /* the help (HOME + LFO): LOOPS' three pages of its own, then the shared ones (8 in all); the BUTTONS AND KNOBS
+     * page (7) */
     press(B_HOME); tap(B_LFO); release(B_HOME);
-    check(help_at("1/10"), "LOOPS: HOME + LFO: the help, LOOPS' first page of 10 (4 of its own, 6 shared)");
-    for (int k = 0; k < 4; k++) {
+    check(help_at("1/8"), "LOOPS: HOME + LFO: the help, LOOPS' first page of 8 (3 of its own, 5 shared)");
+    for (int k = 0; k < 3; k++) {
         char nm[24];
-        snprintf(nm, sizeof nm, "28%c_loops_help%d", "lmno"[k], k + 1);
+        snprintf(nm, sizeof nm, "28%c_loops_help%d", "lmn"[k], k + 1);
         shot(nm);
         turn(K_SELECT, 1);
     }
-    turn(K_SELECT, 4);
-    check(help_at("9/10"), "LOOPS: the help's ninth page, KNOBS");
+    turn(K_SELECT, 3);
+    check(help_at("7/8"), "LOOPS: the help's seventh page, BUTTONS AND KNOBS");
     shot("28p_loops_help_knobs");
     tap(B_HOME);
     check(!ui_top(), "LOOPS: HOME closes the help");
@@ -2710,6 +2710,18 @@ static void test_loops_more(void)
     player_state(&st, 0);
     check(loops_soloed(0) && !loops_soloed(1) && (st.muted & 3) == 2 && lp_toast("LOOP 00 SOLO"),
           "LOOPS: another white key moves the solo to its loop (one solo at a time)");
+    key(UI_BLACK[7], 1); key(UI_BLACK[7], 0);           /* (MUTE: the solo into mutes) */
+    player_state(&st, 0);
+    check(!loops_soloed_mask() && !loops_muted(0) && loops_muted_mask() == ((1u << loops_n()) - 1u) - 1u && (st.muted & 3) == 2 &&
+          lp_toast("SEQ: MUTE"), "LOOPS: the GLO key from SOLO to MUTE: the solo into mutes (the soloed loop on, every other muted, "
+          "no solo), heard the same");
+    key(UI_WHITE[1], 1); key(UI_WHITE[1], 0);
+    check(!loops_muted(1) && !loops_soloed_mask(), "LOOPS: ... and the white keys mute again (LOOP 01 ON)");
+    if (loops_muted_mask() | loops_soloed_mask()) { key(UI_BLACK[6], 1); key(UI_BLACK[6], 0); }   /* (all on: PIT, unless all are
+                                                                                                  * on already: it would switch them off) */
+    else run(60);                                       /* (the press's 60 ms either way: the stage's takes further on are
+                                                         * timed from the start, and one is lost at another time) */
+    key(UI_BLACK[7], 1); key(UI_BLACK[7], 0);           /* (SOLO again) */
     key(UI_WHITE[1], 1); key(UI_WHITE[1], 0);
     key(UI_WHITE[1], 1); key(UI_WHITE[1], 0); key(UI_BLACK[7], 1); key(UI_BLACK[7], 0);
     press(B_PLAY); release(B_PLAY); run(100);
@@ -2935,6 +2947,8 @@ static const char *lp_notes(int i)      /* a loop's notes the same way */
     return b;
 }
 static void sg_empty(void) { store_stage_drop(); run(5); }
+/* the overview column's cell of the selected loop i, its selection's dot red: the stage stands for it (LOOPS, PLAY mode) */
+static int staged_tile(int i) { ui_render(); return px(229 + 4, 33 + 8 * i + 3) == g_rgb565(C_RED); }
 /* a stage put as a test wants it (played: as the keys write it, marked) */
 static void sg_put(const lpc_t *c, int n, int played)
 {
@@ -4565,7 +4579,7 @@ static void test_loops_overwrite(void)
         check(!(lp_b334() & 4) && lp_toast("OVERDUB"), "... LFO tapped: OVERDUB");
     }
     press(B_LFO); press(B_HOME); release(B_HOME); release(B_LFO); run(200);
-    check(help_at("1/10") && !(lp_b334() & 4), "LFO held, then HOME: the help, and no switch at LFO's release");
+    check(help_at("1/8") && !(lp_b334() & 4), "LFO held, then HOME: the help, and no switch at LFO's release");
     tap(B_HOME);
     press(B_LFO); release(B_LFO); run(30);
     {
@@ -5353,23 +5367,42 @@ static void test_loops_drawn(void)
               n[3][0] && a[3][0] >= 214 && b[3][0] <= 225 && !strcmp(g[0], g[1]) && strcmp(g[0], g[2]) && strcmp(g[2], g[3]), msg);
         loops_set_mix(3, RM_LEVEL, loops_new_def()[RM_LEVEL]);
     }
-    /* CONTROL mode's numbers 10-16 at x 2 */
+    /* CONTROL mode's view: a tile a white key, 4 x 4 at 60 (k mod 4) + 1, 68 + 32 (k / 4), 58 x 30: a sounding loop's on
+     * its colour's deep shade, a muted one's black, framed dark grey, the selected loop's (SELECT's) white, a key with no
+     * loop deep grey; a muted loop's name in its colour; the stage resting, so the selected loop sounds though the stage
+     * holds notes; no stage (its frame's row at 168 black); the black keys' caps above, QUANTIZE ROW lit (OP4's cap on deep
+     * light cyan, x 162), REAL not (deep grey), ALL ON unlit while a loop is muted (PIT's, x 49), MUTE lit (deep white) */
     lp_none();
     for (int k = 0; k < 10; k++) lp_add(UI_FIRST_INST, 16, 1, 0, 0, a0, 1);
+    loops_set_mutes(1u << 2, 0);
     lp_select(9);
+    sg_put(a0, 1, 0);                                   /* (notes on the stage: in PLAY it stands for loop 10, not here) */
+    int st9 = staged_tile(9);
     tap(B_SEQ);
     ui_render();
-    int r9 = -1, r10 = -1;
-    for (int k = 8; k <= 9; k++) {
-        int y = 33 + 32 * (k - 6) + 8, m = -1;
-        for (int yy = y; yy < y + 16; yy++) for (int x = 1; x < 26; x++) if (px(x, yy) == g_rgb565(C_WHITE) && x > m) m = x;
-        if (k == 8) r9 = m; else r10 = m;
-    }
     int ctl = (lp_cur(3) & 4) != 0;
+    uint16_t in0 = px(2, 96), in2 = px(122, 96), in9 = px(62, 160), fr0 = px(30, 68), sel9 = px(81, 68 + 64), e10 = px(130, 68 + 64),
+             stg = px(120, 168 + 0);
+    int qbox = px(164, 35) == g_rgb565(C_DEEP + C_LCYAN) && px(204, 35) == g_rgb565(C_DEEP + C_DGREY),   /* (ROW lit, REAL not) */
+        allon = px(51, 51) == g_rgb565(C_DEEP + C_DGREY) && px(100, 51) == g_rgb565(C_DEEP + C_WHITE), nm2 = 0;   /* (loop 3 muted:
+                                                         * ALL ON unlit; MUTE lit) */
+    for (int y = 84; y < 96; y++) for (int x = 124; x < 178; x++) nm2 |= px(x, y) == g_rgb565(LP_COL[loops_colour(2)]);   /* (muted:
+                                                         * its name in its colour) */
+    key(UI_BLACK[6], 1); key(UI_BLACK[6], 0);            /* (PIT: loop 3 back on, then all off, then all on) */
+    int on1 = !loops_muted_mask() && lp_toast("ALL LOOPS ON");
+    key(UI_BLACK[6], 1); key(UI_BLACK[6], 0);
+    ui_render();
+    int off = loops_muted_mask() == 0x3FFu && lp_toast("ALL LOOPS OFF") && px(51, 51) == g_rgb565(C_DEEP + C_LRED);
+    key(UI_BLACK[6], 1); key(UI_BLACK[6], 0);
+    int on2 = !loops_muted_mask() && lp_toast("ALL LOOPS ON");
     tap(B_SEQ);
-    snprintf(msg, sizeof msg, "CONTROL mode: the keys' numbers 10-16 drawn at x 2, ` 1`-` 9` at 5 (loop 09's key 10 ends at %d, 3 px left "
-             "of key 9's %d)", r10, r9);
-    check(ctl && r9 > 0 && r10 == r9 - 3, msg);
+    store_stage_drop();
+    run(5);
+    snprintf(msg, sizeof msg, "CONTROL: tiles on colour, muted black, named in colour; selected white, sounding (stage rests, %d); "
+             "ROW, MUTE lit; PIT: ON, OFF, ON (%d %d %d)", st9, on1, off, on2);
+    check(ctl && in0 == g_rgb565(C_DEEP + LP_COL[loops_colour(0)]) && in2 == g_rgb565(C_BLACK) && st9 &&
+          in9 == g_rgb565(C_DEEP + LP_COL[loops_colour(9)]) && fr0 == g_rgb565(C_DGREY) && sel9 == g_rgb565(C_WHITE) && e10 == g_rgb565(C_DEEP + C_DGREY) &&
+          stg == g_rgb565(C_BLACK) && qbox && allon && nm2 && on1 && off && on2, msg);
     lp_none();
     lp_add(UI_FIRST_INST, 16, 1, 0, 3, a0, 1);
     lp_add(UI_FIRST_INST, 16, 1, 0, 3, a0, 1);
@@ -6716,6 +6749,93 @@ static void test_loops_metronome_leds(void)
     run(200);
 }
 
+/* HOME's combination in LOOPS: SEQ, a white key solos its loop at once; SEQ back to MUTE turns the solo into mutes, as
+ * heard (last of the LOOPS tests: its presses shift no timed test after it) */
+static void test_loops_home_solo(void)
+{
+    static const lpc_t c[1] = {{0, 0, 60}};
+    lp_none();
+    lp_add(UI_FIRST_INST, 16, 1, 0, 0, c, 1);
+    lp_add(UI_FIRST_INST, 16, 1, 0, 0, c, 1);
+    tap(B_HOME); tap(B_SEQ); key(UI_WHITE[0], 1); key(UI_WHITE[0], 0);
+    int so0 = loops_soloed(0);
+    tap(B_SEQ);
+    check(screen_is("LOOPS") && so0 && !loops_soloed(0) && !loops_muted(0) && loops_muted(1) && ui_top() && ui_top()->kind == OV_HOME,
+          "LOOPS: HOME, SEQ, a white key: a solo; SEQ back to MUTE: it becomes mutes, as heard (the combination open)");
+    tap(B_HOME);
+    ui_edit_loops(loops_set_mutes(0, 0), ui_edit_used());
+}
+static int home_has(const char *line);
+/* SEQ held in PLAY mode: its layer after the hold delay, the screen as it was (no CONTROL view), a key as CONTROL's once;
+ * let go after the layer or a key: still PLAY mode; tapped: CONTROL mode. HOME's combination with a loop soloed: in SOLO.
+ * CONTROL, a solo waiting for the bar line: GLO back to MUTE calls it off (after test_loops_home_solo: no timed test after) */
+static void test_loops_seq_held(void)
+{
+    static const lpc_t c[1] = {{0, 0, 60}};
+    const ui_screen_t *s = ui_screen_now();
+    const char *l[8];
+    lp_none();
+    lp_add(UI_FIRST_INST, 16, 1, 0, 0, c, 1);
+    lp_add(UI_FIRST_INST, 16, 1, 0, 0, c, 1);
+    press(B_SEQ);
+    run((uint32_t)ui_set[S_HOLD_DELAY] + 100);
+    shot("loops_seq_held");
+    int n = s->seq_lines(l, 8);                         /* (compared at once: the texts' buffers rotate as frames draw) */
+    int ls = n == 6 && !strcmp(l[0], "WHITE KEY: MUTE, HELD: AT THE BAR") && !strcmp(l[5], "SEQ TAPPED: CONTROL MODE");
+    int view = px(164, 35) == g_rgb565(C_DEEP + C_LCYAN), on = s->seq() != 0;
+    release(B_SEQ); run(200);
+    check(ls && !view && !on && !s->seq(), "LOOPS: SEQ held: its layer, the screen as it was (no CONTROL view); let go: still PLAY mode");
+    press(B_SEQ); key(UI_WHITE[1], 1); key(UI_WHITE[1], 0); release(B_SEQ); run(200);
+    check(loops_muted(1) && !s->seq(), "LOOPS: SEQ held + a white key: its loop muted, once; let go: still PLAY mode");
+    tap(B_SEQ);
+    check(s->seq() != 0, "LOOPS: SEQ tapped: CONTROL mode");
+    tap(B_SEQ);
+    ui_edit_loops(loops_set_mutes(0, 1), ui_edit_used());
+    press(B_HOME); run((uint32_t)ui_set[S_HOLD_DELAY] + 120);
+    int solo = home_has("WHITE KEY: SOLO A LOOP");
+    release(B_HOME); run(200);
+    check(solo, "LOOPS: HOME held with a loop soloed: its combination in SOLO");
+    ui_edit_loops(loops_set_mutes(0, 0), ui_edit_used());
+    tap(B_PLAY); run(300);
+    tap(B_SEQ);                                         /* CONTROL; GLO's key: SOLO */
+    key(UI_BLACK[7], 1); key(UI_BLACK[7], 0);
+    key(UI_WHITE[0], 1); run((uint32_t)ui_set[S_HOLD_DELAY] + 100); key(UI_WHITE[0], 0);   /* (its solo at the bar) */
+    key(UI_BLACK[7], 1); key(UI_BLACK[7], 0);           /* MUTE again */
+    run(4500);
+    check(lp_here() && !loops_soloed(0) && !loops_muted(0) && !loops_muted(1),
+          "LOOPS: CONTROL, a solo waiting for the bar line, GLO's key back to MUTE: the wait called off (nothing soloed)");
+    key(UI_BLACK[7], 1); key(UI_BLACK[7], 0);           /* SOLO; a solo at the bar again, HOME held while it waits */
+    key(UI_WHITE[0], 1); run((uint32_t)ui_set[S_HOLD_DELAY] + 100); key(UI_WHITE[0], 0);
+    int pend = !loops_soloed(0);
+    press(B_HOME);
+    int wsolo = home_has("WHITE KEY: SOLO A LOOP");     /* (at its press: the bar line may come while it is held) */
+    run((uint32_t)ui_set[S_HOLD_DELAY] + 120);
+    release(B_HOME); run(100);
+    check(!pend || wsolo, "LOOPS: HOME held with a solo waiting for the bar line: its combination in SOLO");
+    key(UI_BLACK[7], 1); key(UI_BLACK[7], 0);           /* (MUTE again: the solo, landed or not, into mutes) */
+    lp_stop();
+    int n0 = loops_n();
+    sg_put(c, 1, 0);                                    /* (a note on the stage, resting in CONTROL mode) */
+    tap(B_REC); run(600);
+    check(loops_n() == n0 && s->seq() && leds[B_REC] == 0, "LOOPS: CONTROL mode: REC refused, the resting stage kept as it is (no loop "
+          "made), REC dark");
+    tap(B_SEQ);
+    sg_put(c, 0, 0);
+    ui_edit_loops(loops_set_mutes(0, 0), ui_edit_used());
+    tap(B_SEQ);                                         /* (the foot: the selected loop's notes, the play line) */
+    shot("loops_control_strip");
+    int sel = loops_sel(), whites = 0;
+    for (int x = 0; x < 240; x++) whites += px(x, 197) == g_rgb565(C_WHITE);
+    check(sel < loops_n() && px(10, 199) == g_rgb565(LP_COL[loops_colour(sel)]) && px(125, 199) == g_rgb565(C_DEEP + C_DGREY) &&
+          whites == 2, "LOOPS: CONTROL mode's foot: the selected loop's notes over the length (its note at row 0 in its colour, "
+          "an empty row deep grey), the play line 2 px wide over it");
+    tap(B_SEQ);
+    lp_none();
+    tap(B_SEQ);
+    key(UI_BLACK[6], 1); key(UI_BLACK[6], 0);
+    check(!lp_toast("ALL LOOPS ON") && !lp_toast("ALL LOOPS OFF"), "LOOPS: CONTROL mode with no loops: PIT does nothing");
+    tap(B_SEQ);
+}
 static void test_loops(void)
 {
     loops_as_playground();
@@ -6753,6 +6873,8 @@ static void test_loops(void)
     test_loops_state();
     test_loops_switch();
     test_loops_metronome_leds();
+    test_loops_home_solo();
+    test_loops_seq_held();
     lp_none();
     sg_empty();
     lp_select(0);
@@ -6926,9 +7048,9 @@ static void dj_as_playground(void)
     key(UI_WHITE[3], 1); turn(K_K1, 2); shot("33j_dj_move"); key(UI_WHITE[3], 0); run(770);
     key(UI_WHITE[4], 1); run(870); shot("33k_dj_brake"); key(UI_WHITE[4], 0); run(270);
     press(B_HOME); tap(B_LFO); release(B_HOME);
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 3; k++) {
         char nm[24];
-        snprintf(nm, sizeof nm, "33%c_dj_help%d", "lmno"[k], k + 1);
+        snprintf(nm, sizeof nm, "33%c_dj_help%d", "lmn"[k], k + 1);
         shot(nm);
         turn(K_SELECT, 1);
     }
@@ -12743,7 +12865,7 @@ static void test_lists_s(void)
     shot("lists_s_menu_14");
     tap(B_HOME);
     /* an item of 26 characters, a group's mark after it */
-    static const char LONG[] = "AUTOMATIC REPEAT PROCEDURE";
+    static const char LONG[] = "ALL CARTRIDGE NUMBERS USED";
     ui_mitem_t rows[2] = {{txt_of("INSERT ROW"), 2, 0, 0}, {txt_of("DELETE ROW"), 3, 0, 0}};
     ui_mitem_t m2[2] = {{txt_of(LONG), 1, 0, 0}, {txt_of("ROWS"), 0, rows, 2}};
     ui_menu("settings", "A LONG ITEM", m2, 2, ls_pick, B_SEL);
@@ -14095,6 +14217,24 @@ static void test_auto_home(void)
     run(600);
     check(on2 && ui_cur.octave == 4 && !ua_state(), "HOME, ARP, a white key: its slot played on its screen (SONGS to STATUS, the "
           "combination closed), to its end");
+    tap(B_HOME); tap(B_SEQ); key(UI_WHITE[2], 1); key(UI_WHITE[2], 0);
+    int so2 = ui_cur.solo == 2;
+    tap(B_SEQ);
+    check(so2 && ui_cur.solo < 0 && ui_cur.mutes == (0xFFFFu & ~4u) && ui_top() && ui_top()->kind == OV_HOME,
+          "HOME, SEQ, a white key: a solo; SEQ back to MUTE: it becomes mutes, as heard (every other track muted, no solo), the "
+          "combination open");
+    tap(B_HOME);
+    ui_cur.mutes = 0; ui_mutes_changed();
+    ui_cur.solo = 5; ui_mutes_changed();
+    tap(B_HOME);
+    check(ui_top() && ui_top()->kind == OV_HOME && home_has("WHITE KEY: SOLO A TRACK") && leds[B_SEQ] == LV_FULL,
+          "HOME tapped open with a track soloed: in SOLO (its white keys act on what is heard)");
+    tap(B_HOME);
+    press(B_HOME); run((uint32_t)ui_set[S_HOLD_DELAY] + 120);
+    int held_solo = home_has("WHITE KEY: SOLO A TRACK");
+    release(B_HOME); run(200);
+    check(held_solo, "HOME held with a track soloed: in SOLO too");
+    ui_cur.solo = -1; ui_mutes_changed();
     /* HOME held */
     ui_cur.octave = 0;
     home_key(1);

@@ -73,7 +73,7 @@ module.exports = async t => {
     t.shot("lists_s_menu_14");
     await t.tap("HOME");
     /* an item of 26 characters, a group's mark after it */
-    const LONG = "AUTOMATIC REPEAT PROCEDURE";
+    const LONG = "ALL CARTRIDGE NUMBERS USED";
     U.menu("settings", "A LONG ITEM", [LONG, { group: "ROWS", items: ["INSERT ROW", "DELETE ROW"] }], () => {});
     await t.turn("SELECT", -20);
     ok(LONG.length === 26 && textAs(10, Y0 + 22, LONG, D.WHITE) && textAs(222, Y0 + 22 + 16, ">", D.LGREY),

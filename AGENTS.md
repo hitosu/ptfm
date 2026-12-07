@@ -173,14 +173,14 @@ This folder is its own git repository; the parent is not one.
 
 - **No git commits;** the user makes them. Commits are authored "Vasily Kazantsev"
   <vasily@kazantsev.xyz>, PGP-signed.
-- **Every change a user would notice goes into `CHANGELOG.md`** as it is made: an entry under Next version, its kind
-  first (`FEATURE:`, `CHANGE:`, `BUG:`, `REMOVED:`), in plain words. A release turns Next version into that
-  version's section (its number and date), on top with no empty Next version above it; the first change after the
-  release starts a new Next version above it, and `README.md`'s "Current version" line takes the release's number and
-  date. `fw/VERSION` and the release's tag change only when the user says. **A version is the firmware's:** work that
-  leaves the firmware as it is (the pages, the site, the manual, the specs) goes into the current version's section
-  and report while no new firmware is on its way, and into Next version and the next release's report with it once
-  one is.
+- **Every change a user would notice goes into `CHANGELOG.md`** as it is made: an entry in the top section, its kind
+  first (`FEATURE:`, `CHANGE:`, `BUG:`, `REMOVED:`), in plain words. The top section is titled Next version only
+  while its number is not known; once it is (`fw/VERSION` set to it), by the number alone (`## 1.2`). A release
+  gives that section its date, on top with no empty section above it; the first change after the release starts a new
+  section above it, and `README.md`'s "Current version" line takes the release's number and date. `fw/VERSION` and
+  the release's tag change only when the user says. **A version is the firmware's:** work that leaves the firmware as
+  it is (the pages, the site, the manual, the specs) goes into the released version's section and report while no new
+  firmware is on its way, and into the new version's section and report with it once one is.
 - **Every version has a report, `specs/reports/<version>.md`** (one file a version; the one being worked on is the
   next release's, or the current one's for work that leaves the firmware as it is while no new firmware is on its
   way), filled in as its tasks are worked on and changed as they change: for each task why it was done

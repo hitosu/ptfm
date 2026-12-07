@@ -243,11 +243,24 @@ static int member(combo_t *c, int kind)
  * as they are members: before any member acted and after they did, again and again; after ARP, REC (in button_down) from
  * playing the automations to recording them and back */
 int ui_home_seq_switches(const combo_t *c) { return !c->lock || c->lock == CK_WHITE; }
+/* SEQ from SOLO back to MUTE: a solo becomes mutes at once, as heard (every track but the soloed one muted, no solo
+ * left); LOOPS its loops', DJ each deck's */
+static int solos_mute(void)                         /* 1: refused (LOOPS' edit memory), the solo kept */
+{
+    if (cur->solos_mute) return cur->solos_mute();
+    if (ui_cur.solo < 0) return 0;
+    ui_cur.mutes = ~(1u << ui_cur.solo) & 0xFFFFu;
+    ui_cur.solo = -1;
+    ui_mutes_changed();
+    return 0;
+}
+int ui_solo_on(void) { return cur->soloed ? cur->soloed() : ui_cur.solo >= 0; }
 int ui_home_switch(combo_t *c, int b)
 {
-    int k = b == B_SEQ ? 1 : 2;
+    int k = b == B_SEQ ? 1 : 2, was = c->solo;
     if ((b != B_SEQ && b != B_ARP) || !ui_home_seq_switches(c)) return 0;
     c->solo = (uint8_t)(c->solo == k || (c->solo & k & 2) ? 0 : k);
+    if (was == 1 && !c->solo && solos_mute()) c->solo = 1;   /* (refused: still SOLO, as heard) */
     return 1;
 }
 /* half of a line of two (the screens', SEQ's and ARP's): `KEY: what`, the key yellow, the rest col, kept in buf from *b
@@ -1124,6 +1137,7 @@ static void button_down(int b)
     memset(h, 0, sizeof *h);
     h->down = 1;
     h->t = t;
+    if (b == B_HOME) h->solo = (uint8_t)ui_solo_on();  /* (HOME's combination: in SOLO while a solo is on) */
     start_hold(b);
     if (cur->press && !ui_top()) cur->press(b);         /* (a screen's own press: LOOPS' HOME) */
 }
