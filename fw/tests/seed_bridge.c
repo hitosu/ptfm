@@ -64,8 +64,8 @@ int main(void)
     static uint8_t msg[1 << 15];
     /* the built-ins the firmware makes at start (ui_data.c): the keys' song, the EDITOR's own pattern */
     static const uint8_t keys_song[22] = {0}, editor_pattern[5] = {8, 63, 1, 0, 0};
-    static const builtin_rec_t keys = {REC_SONG, 0xFE, 0, 1, sizeof keys_song, keys_song};
-    static const builtin_rec_t editor = {REC_PATTERN, STORE_EDITOR_PAT, 0, 1, sizeof editor_pattern, editor_pattern};
+    static const builtin_rec_t keys = {REC_SONG, 0xFE, 0, 1, sizeof keys_song, keys_song, 0};
+    static const builtin_rec_t editor = {REC_PATTERN, STORE_EDITOR_PAT, 0, 1, sizeof editor_pattern, editor_pattern, 0};
     setvbuf(stdout, 0, _IOLBF, 0);
     fake_reset();
     fake_sysex = out;

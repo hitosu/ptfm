@@ -645,10 +645,11 @@ static int pad_found(void)
     if (rec_cart(0xF8, &rc)) return 0;
     for (int s = 0; s < rc.nslots && s < 128; s++) {
         const uint8_t *p;
-        if (!rec_slot(&rc, (uint8_t)s)) continue;
+        uint8_t sb[REC_SLOT_BUF];
+        if (!rec_slot(&rc, (uint8_t)s, sb)) continue;
         pad_in.cart = 0xF8;
         pad_in.slot = (uint8_t)s;
-        if (pl_engine(pad_in, &p) != EN_JUNO) continue;
+        if (pl_engine_at(pad_in, &p, sb) != EN_JUNO) continue;
         uint8_t jp[JUNO_PATCH_BYTES];
         rec_juno_patch(p, jp);
         if (jp[11] <= 30 && jp[13] >= 100 && jp[14] >= 20 && !(jp[17] & 4u)) return 1;

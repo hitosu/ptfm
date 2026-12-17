@@ -395,20 +395,29 @@ recording; the automation and its length.</td></tr>
 <tr><td><samp class="msg" data-t="AUTOMATION # IS FULL: #">AUTOMATION 03 IS FULL: 61:40</samp></td><td>The recording filled the
 most an automation holds (more than the memory for edits takes): it ended there, kept.</td></tr>
 <tr><td><samp class="msg" data-t="NOTHING RECORDED">NOTHING RECORDED</samp></td><td>The recording ended before anything
-was pressed or turned: the slot is as it was.</td></tr>
+was pressed or turned (in ACTIONS, before anything was changed): the slot is as it was.</td></tr>
 <tr><td><samp class="msg" data-t="AUTOMATION # PLAYED">AUTOMATION 03 PLAYED</samp></td><td>The automation played to its
 end; what it held is let go.</td></tr>
+<tr><td><samp class="msg" data-t="AUTOMATION # CAN'T GO ON">AUTOMATION 03 CAN'T GO ON</samp></td><td>An automation of actions
+met something its next action needs that is not there (the EDITOR not open, a track or an effect missing): it stopped
+there, what it made so far kept.</td></tr>
 <tr><td><samp class="msg" data-t="AUTOMATION STOPPED">AUTOMATION STOPPED</samp></td><td>A key, button or knob of yours
-stopped the automation, and that press did nothing else; or REVERT ALL, or a page writing to the FM-1, ended a recording
+stopped a CONTROLS automation, and that press did nothing else; PLAY or the white key of an ACTIONS automation that
+plays stopped it, or another slot started in its place; or REVERT ALL, or a page writing to the FM-1, ended a recording
 or a playback.</td></tr>
 <tr><td><samp class="msg" data-t="AUTOMATION # IS EMPTY">AUTOMATION 03 IS EMPTY</samp></td><td>PLAY or COMPACT on a slot
 that holds none; or HOME, ARP and a white key whose slot is empty, the combination staying open for another key.</td></tr>
 <tr><td><samp class="msg" data-t="ONE AUTOMATION AT A TIME">ONE AUTOMATION AT A TIME</samp></td><td>HOME, ARP and a white
-key while an automation records or plays: an automation cannot start another, so none started.</td></tr>
+key while an automation records, or HOME, ARP, REC and a white key, or REC on AUTOMATIONS, while one plays: none
+started.</td></tr>
 <tr><td><samp class="msg" data-t="AUTOMATION # COMPACTED: #">AUTOMATION 03 COMPACTED: 0:18</samp></td><td>COMPACT shortened
 the slot's pauses while nothing is held to the limit picked; its new length. SAVE keeps it, REVERT drops it.</td></tr>
 <tr><td><samp class="msg" data-t="NOTHING TO COMPACT">NOTHING TO COMPACT</samp></td><td>COMPACT found no pause while
-nothing is held longer than the limit: the slot is as it was. A shorter limit may find some.</td></tr>
+nothing is held longer than the limit: the slot is as it was. A shorter limit may find some. An ACTIONS slot is never
+compacted.</td></tr>
+<tr><td><samp class="msg" data-t="RECORD: ACTIONS">RECORD: ACTIONS</samp> /
+<samp class="msg" data-t="RECORD: CONTROLS">RECORD: CONTROLS</samp></td><td>SEL → RECORD MODE switched the record mode:
+the next recordings take the changes you make, or your keys, buttons and knobs.</td></tr>
 <tr><td><samp class="msg" data-t="AUTOMATION # CLEARED">AUTOMATION 03 CLEARED</samp></td><td>CLEAR emptied the slot (SAVE
 keeps it so).</td></tr>
 <tr><td><samp class="msg">MEMORY FOR EDITS IS FULL</samp></td><td>While recording: the recording stopped there, keeping

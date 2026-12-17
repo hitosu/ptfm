@@ -392,7 +392,7 @@ module.exports = async t => {
         await tap(B.SEL);
         const its = U.top() && U.top().kind === "menu" ? U.top().items.join(",") : "";
         await tap(B.HOME);
-        ok(its === "RECORD,PLAY,COMPACT,CLEAR", "AUTOMATIONS: SEL's menu RECORD, PLAY, COMPACT, CLEAR (REVERT with changes not saved: " + its + ")");
+        ok(its === "RECORD,PLAY,COMPACT,CLEAR,RECORD MODE: CONTROLS", "AUTOMATIONS: SEL's menu RECORD, PLAY, COMPACT, CLEAR (REVERT with changes not saved: " + its + ")");
         await menuPick("COMPACT");
         await shot("auto_compact");                     /* (its list) */
         const cl = U.top() && U.top().kind === "menu" ? U.top().items.join(",") : "";

@@ -357,10 +357,10 @@ int ins_slot_bytes(uint8_t cart, int slot, uint8_t *out)
 {
     rec_cart_t c;
     if (rec_cart(cart, &c)) return 0;
-    const uint8_t *s = c.kind == REC_FAV ? rec_fav(&c, (uint8_t)slot) : rec_slot(&c, (uint8_t)slot);   /* (a favourite's 3
+    const uint8_t *s = c.kind == REC_FAV ? rec_fav(&c, (uint8_t)slot) : rec_slot(&c, (uint8_t)slot, out);   /* (a favourite's 3
                                                          * bytes too) */
     if (!s) return 0;
-    memcpy(out, s, (size_t)rec_slot_size(c.kind));
+    if (s != out) memcpy(out, s, (size_t)rec_slot_size(c.kind));   /* (a built-in's: unpacked there already) */
     return 1;
 }
 /* an empty slot: its name's first character 63; a favourite's slot byte FF */

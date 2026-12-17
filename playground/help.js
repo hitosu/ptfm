@@ -493,15 +493,16 @@ PTFM.help = (function () {
             "           {LFO} DELETES ONE",
         ]],
         AUTOMATIONS: [[
-            "[AUTOMATIONS]: CONTROLS PLAYED AGAIN",
+            "[AUTOMATIONS]: CONTROLS OR ACTIONS AGAIN",
             "{SELECT}:    A SLOT ({WHITE KEY} TOO)",
             "{REC}:       RECORD, FROM THE 1ST PRESS",
             "{HOME}, {OP6}: END THE RECORDING",
             "{PLAY}:      PLAY IT; ANY CONTROL STOPS",
+            "           ACTIONS: PLAY AGAIN STOPS",
             "{HOME}, {ARP}, KEY: PLAY IT ANYWHERE",
             "           {REC}, KEY: RECORD THERE",
             "{SEL}:       RECORD, PLAY, CLEAR, REVERT,",
-            "           COMPACT",
+            "           COMPACT, RECORD MODE",
         ]],
     };
 

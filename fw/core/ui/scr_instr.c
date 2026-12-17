@@ -8,6 +8,7 @@
 #include <string.h>
 #include "ui_core.h"
 #include "ui_priv.h"
+#include "act.h"
 #include "ui_data.h"
 #include "ui_ed.h"
 #include "ed_inst.h"
@@ -319,7 +320,7 @@ static int play_marks(int sample, uint32_t *mk, uint8_t *mc, int nm)
     if (rec_cart(cart(), &c)) return nm;
     for (int i = 0; i < n; i++) {
         const uint8_t *s = v[i].on && v[i].engine == PL_ENG_SAMPLER && v[i].pos >= 0 && v[i].inst.cart == cart()
-                         ? rec_slot(&c, v[i].inst.slot) : 0;
+                         ? rec_slot(&c, v[i].inst.slot, 0) : 0;
         if (!s) continue;
         rec_sampler_inst(s, &si);
         if (si.sample != sample) continue;
@@ -1249,9 +1250,14 @@ static void turn(const ins_prm_t *p, int sv, int coarse)
         if (p->max == 7 || p->max == 3 || !strcmp(T(p->n), "COARSE")) step = 1;
         nv = ui_clamp(v + sv * step, p->min, mx);
     }
+    uint8_t a[3] = {cart(), (uint8_t)slot(), (uint8_t)nv};
+    int r = p->kind == PK_SAMPLE ? act(A_SAMPLE_SET, a, 3) : act_field(k, cart(), slot(), p->bit, nv);   /* (FIELD_SET;
+                                                         * what it does not reach, as before) */
+    if (r == ACT_FULL) return;
     ins_set(s, p, nv);
     if (p->kind == PK_SAMPLE) whole(s, nv);
-    if (put_slot(slot(), s)) return;
+    if (r != ACT_NOTMET) { if (st.edit) st.changed = 1; }
+    else if (p->kind == PK_SAMPLE || put_slot(slot(), s)) return;
     char t[24];
     ins_text(s, p, t, sizeof t);
     ui_show_knob_t((p->lng ? p->lng : p->n),t);
@@ -1261,17 +1267,22 @@ static void reset(const ins_prm_t *p)
     uint8_t s[MAXSLOT], def[MAXSLOT];
     if (!p || p->kind == PK_PATTERN || !used(s)) return;
     ins_init(kind(), def);
-    ins_set(s, p, p->kind == PK_LEVEL ? 0 : ins_get(def, p));
-    if (put_slot(slot(), s)) return;
+    int dv = p->kind == PK_LEVEL ? 0 : ins_get(def, p), r = p->kind == PK_SAMPLE ? ACT_NOTMET : act_field(kind(), cart(), slot(), p->bit, dv);
+    if (r == ACT_FULL) return;
+    ins_set(s, p, dv);
+    if (r != ACT_NOTMET) { if (st.edit) st.changed = 1; }   /* (FIELD_SET: the default; else as before) */
+    else if (put_slot(slot(), s)) return;
     char t[24], v[40];
     ins_text(s, p, t, sizeof t);
     ui_fmt(v, sizeof v, T("%s (DEFAULT)"), t);
     ui_show_knob_t((p->lng ? p->lng : p->n),v);
 }
+static void edit_begin(void) { uint8_t a[2] = {AE_INSTRUMENTS, 0}; act(A_EDIT_BEGIN, a, 2); }   /* the mode's copy: HOME
+                                                         * puts back what it changed */
 static void edit_close(int keep)
 {
-    if (!keep && st.changed) ui_edit_session_drop();    /* HOME: the instrument as it was at EDIT */
-    else ui_edit_session(0);
+    uint8_t a[2] = {AE_INSTRUMENTS, (uint8_t)!(!keep && st.changed)};   /* (HOME: the instrument as it was at EDIT) */
+    act(A_EDIT_END, a, 2);
     if (st.fe && !keep) { ui_cur.inst = st.fe_was; ui_set_inst(ui_cur.place); }    /* (a favourite's: its source again) */
     st.edit = st.fe = 0;
     st.changed = 0;
@@ -1293,10 +1304,10 @@ static int reach(uint8_t *nums)         /* K1's cartridges, in the lists' order 
     for (int i = 0; i < n; i++) if (first_inst(nums[i]) >= 0) nums[k++] = nums[i];
     return k;
 }
-static void fav_put(uint16_t src)       /* the favourite at the cursor names src: the instrument follows */
+static void fav_put(uint16_t src)       /* the favourite at the cursor names src (FAV_SET): the instrument follows */
 {
-    uint8_t s[3] = {(uint8_t)(src >> 8), (uint8_t)src, 0};
-    if (!put_slot(slot(), s)) ui_set_inst(ui_cur.place);
+    uint8_t a[4] = {cart(), (uint8_t)slot(), (uint8_t)(src >> 8), (uint8_t)src};
+    act(A_FAV_SET, a, 4);
 }
 static void fav_step(int d)             /* PRESETS, SELECT: the next instrument of the source's cartridge (from its first
                                          * when the source is missing; with no cartridge there, K1's first) */
@@ -1376,7 +1387,7 @@ static void fav_edit(void)              /* EDIT on a favourite: an empty one sta
 {
     uint8_t s[3];
     st.edit = st.fe = 1; st.changed = 0; st.fe_was = ui_cur.inst;
-    ui_edit_session(1);
+    edit_begin();
     if (!ins_slot_bytes(cart(), slot(), s)) fav_put(ui_cur.inst);
 }
 
@@ -1388,13 +1399,14 @@ static void open_fusion_go(void)
     ed_editor_open(s[0], 0x3C + 12 * ui_cur.octave, 0, ui_cur.inst);   /* (edit mode waits: leave() / enter()) */
 }
 static void open_fusion(void) { ed_own_ask(open_fusion_go); }    /* (the EDITOR's own pattern's warning first) */
-static void rename_done(const char *name)
+static void rename_act(int c, int s, const char *name)   /* RENAME: a slot, or (s FF) the cartridge; NO NAME for none */
 {
-    uint8_t s[MAXSLOT];
-    if (!name || !used(s)) return;
-    ins_name_set(s, ins_name_pos(kind()), 10, name[0] ? name : T("NO NAME"));
-    put_slot(slot(), s);
+    uint8_t a[14] = {(uint8_t)c, (uint8_t)s};
+    if (!name) return;
+    strncpy((char *)a + 2, name[0] ? name : T("NO NAME"), 12);
+    act(A_RENAME, a, 14);
 }
+static void rename_done(const char *name) { rename_act(cart(), slot(), name); }
 static void rename(void)
 {
     uint8_t s[MAXSLOT];
@@ -1435,10 +1447,15 @@ static void change(int upd)
     }
     if (upd && ui_edit_fails() == f0) ui_save_refs(q_uses);
 }
-static void q_answer(int a) { if (a >= 0) change(a == 1); }
+static void q_act(int upd)              /* the question's change: SLOTS_DELETE / _MOVE / _SWAP, the references as answered */
+{
+    uint8_t a[4] = {cart(), (uint8_t)(q_mode == Q_DELETE ? q_r0 : q_from), (uint8_t)(q_mode == Q_DELETE ? q_r1 : q_at), (uint8_t)upd};
+    act(q_mode == Q_DELETE ? A_SLOTS_DELETE : q_mode == Q_MOVE ? A_SLOTS_MOVE : A_SLOTS_SWAP, a, 4);
+}
+static void q_answer(int a) { if (a >= 0) q_act(a == 1); }
 static void ask_refs(const char *label, int uses)
 {
-    if (!uses) { change(0); return; }
+    if (!uses) { q_act(0); return; }
     const char *lines[2];                               /* (the question copies its lines) */
     char l0[40];
     ui_fmt(l0, sizeof l0, uses == 1 ? T("%s IS USED %d TIME") : T("%s IS USED %d TIMES"), label, uses);
@@ -1530,26 +1547,28 @@ static void fb_tidy(void)
 }
 /* ADD TO FAVORITES: each slot's instrument (r0-r1) not in FB yet into FB's first empty slot, in order (the empty slots
  * and those in FB already skipped); nothing added unless they all fit */
-static void fav_add(int r0, int r1)
+static int fav_add(int r0, int r1)                      /* ACT_OK; ACT_SKIP: nothing to add or FAVORITES full (said);
+                                                         * ACT_FULL: the edit memory */
 {
     uint16_t have[128], add[128];
     char rt[8];
     int n = 0, empty = fb_sources(have), first = -1;
-    if (empty < 0) return;                              /* (FB deleted: have is not filled) */
+    if (empty < 0) return ACT_SKIP;                     /* (FB deleted: have is not filled) */
     for (int k = r0; k <= r1; k++) {
         uint16_t src = (uint16_t)(cart() << 8 | k);
         if (inst_at(k) && !in_fb(have, src)) add[n++] = src;
     }
-    if (!n) return;
-    if (empty < n) { ui_toast_t(TX("FAVORITES FULL")); return; }
+    if (!n) return ACT_SKIP;
+    if (empty < n) { ui_toast_t(TX("FAVORITES FULL")); return ACT_SKIP; }
     for (int k = 0, i = 0; k < 128 && i < n; k++) {
         if (have[k] != 0xFFFFu) continue;
         uint8_t b[3] = {(uint8_t)(add[i] >> 8), (uint8_t)add[i], 0};
-        if (ins_put_slot(UI_FB, k, b)) return;          /* (MEMORY FOR EDITS IS FULL: said) */
+        if (ins_put_slot(UI_FB, k, b)) return ACT_FULL; /* (MEMORY FOR EDITS IS FULL: said) */
         if (!i++) first = k;
     }
     ui_ref_text(rt, (uint16_t)(UI_FB << 8 | first));
     ui_toast(ui_txt_t(TX("ADDED TO #"), rt));
+    return ACT_OK;
 }
 /* REMOVE FROM FAVORITES: every slot of FB naming one of the slots' instruments (r0-r1, the empty ones left out)
  * emptied, from the last down (an emptied last slot shortens the record); FB emptied: the firmware's own again */
@@ -1580,27 +1599,22 @@ static void slot_pick(int a)
     uint8_t s[MAXSLOT];
     char v[40];
     st.marking = 0;
+    uint8_t ra[3] = {cart(), (uint8_t)r0, (uint8_t)r1}, na[2] = {(uint8_t)(a - S_NEWC), (uint8_t)ins_free_cart()};
     if (a > S_NEWC) {                                   /* NEW CARTRIDGE: made and opened */
-        int id = new_cart(a - S_NEWC);
-        if (id >= 0) set_inst(id, 0);
+        if (act(A_CARTRIDGE_NEW, na, 2) == ACT_OK) set_inst(na[1], 0);
         st.mark = -1;
         return;
     }
     switch (a) {
     case S_MARK: st.marking = 1; st.mark = i; ui_toast_t(TX("SELECT, ALG: MARK  SEL: ITS MENU")); return;
     case S_DELCART: slot_del_cart(); break;
-    case S_ADDTO: fav_add(r0, r1); break;
-    case S_UNFAV: fav_remove(r0, r1); break;
-    case S_REMOVE:                                      /* the favourites go, their sources stay; FB emptied is the
-                                                         * firmware's own again: its record goes */
-        for (int k = r0; k <= r1; k++) put_slot(k, 0);
-        if (cart() == UI_FB) fb_tidy();
-        break;
+    case S_ADDTO: act(A_FAV_ADD, ra, 3); break;
+    case S_UNFAV: act(A_FAV_REMOVE, ra, 3); break;
+    case S_REMOVE: { uint8_t d[4] = {cart(), (uint8_t)r0, (uint8_t)r1, 0}; act(A_SLOTS_DELETE, d, 4); break; }   /* (the
+                                                         * favourites go, their sources stay) */
     case S_PATTERN: open_fusion(); break;
     case S_COPY:
-        st.clip_n = 0;
-        st.clip_kind = kind();
-        for (int k = r0; k <= r1 && st.clip_n < CLIP_SLOTS; k++, st.clip_n++) clip_used[st.clip_n] = (uint8_t)ins_slot_bytes(cart(), k, clip[st.clip_n]);
+        act(A_SLOTS_COPY, ra, 3);
         ui_fmt(v, sizeof v, T("COPIED %d"), st.clip_n);
         ui_toast(v);
         break;
@@ -1611,17 +1625,9 @@ static void slot_pick(int a)
             ui_toast(ui_txt_t(TX("COPIED FROM #: NOT HERE"), T(ENG_TYPE[st.clip_kind])));
             return;
         }
-        for (int k = 0; k < st.clip_n && i + k < size(); k++) put_slot(i + k, clip_used[k] ? clip[k] : 0);
+        act(A_SLOTS_PASTE, ra, 2);
         break;
-    case S_INIT:                                        /* (a sampler's: its sample kept, a new instrument's values; an
-                                                         * empty slot left empty: an instrument needs a sample) */
-        for (int k = r0; k <= r1; k++) {
-            if (kind() != REC_SAMPLER) ins_init(kind(), s);
-            else if (ins_slot_bytes(cart(), k, s)) new_inst(s, s[0]);
-            else continue;
-            put_slot(k, s);
-        }
-        break;
+    case S_INIT: act(A_SLOTS_INIT, ra, 3); break;
     case S_REPLACE: if (used(s)) sm_open(SM_REPLACE, s[0], 0); break;
     case S_CREATE: sm_open(SM_CREATE, -1, 0); break;
     case S_RENAME: rename(); break;
@@ -1796,11 +1802,10 @@ static void cl_ask(int c, int uses, void (*change)(int))
     ui_ask_t(lines, 2, TX("YES"), TX("NO"), cl_answer);
 }
 /* DELETE CARTRIDGE (the slots' menu): the cartridge on screen, as the cartridge list's DELETE */
-static void slot_del_cart(void) { cl_q_from = cart(); cl_ask(cl_q_from, cl_uses((uint8_t)cl_q_from), cl_delete); }
-static void cl_rename_done(const char *name)
-{
-    if (name) ins_rename_cart((uint8_t)cl.act, name[0] ? name : T("NO NAME"));
-}
+static void cl_delete_act(int upd) { uint8_t a[2] = {(uint8_t)cl_q_from, (uint8_t)upd}; act(A_CARTRIDGE_DELETE, a, 2); }
+static void cl_move_act(int upd) { uint8_t a[3] = {(uint8_t)cl_q_from, (uint8_t)cl_q_to, (uint8_t)upd}; act(A_CARTRIDGE_MOVE, a, 3); }
+static void slot_del_cart(void) { cl_q_from = cart(); cl_ask(cl_q_from, cl_uses((uint8_t)cl_q_from), cl_delete_act); }
+static void cl_rename_done(const char *name) { rename_act(cl.act, 0xFF, name); }
 enum { CM_DX7 = 1, CM_JUNO, CM_TB, CM_SAMPLER, CM_FUSION, CM_CHIP, CM_CLONE, CM_MOVE, CM_DELETE, CM_RENAME, CM_AUTO,
        CM_BUILTIN, CM_REVERT };                        /* (NEW's types: their kinds, REC_*; no FAVORITES) */
 /* REVERT (specs/ui/saving.md#revert): the whole cartridge as saved, every slot and its name (a cartridge made anew
@@ -1816,25 +1821,21 @@ static void cl_pick(int a)
 {
     int c = cl.act, id = ins_free_cart();
     char v[40], nm[16];
+    uint8_t na[2] = {(uint8_t)a, (uint8_t)id};
+    (void)v;
     if (a >= CM_DX7 && a <= CM_CHIP) {
-        if ((id = new_cart(a)) >= 0) { cl_refill(); cl_select(id); }
+        if (act(A_CARTRIDGE_NEW, na, 2) == ACT_OK) { cl_refill(); cl_select(id); }
     } else if (a == CM_CLONE) {                          /* an editable copy in the user area */
-        rec_cart_t rc;
         if (id < 0) { ui_toast_t(TX("ALL CARTRIDGE NUMBERS USED")); return; }
-        if (rec_cart((uint8_t)c, &rc)) return;
-        rec_cart_name(&rc, nm);
-        nm[9] = 0;
-        ui_fmt(v, sizeof v, "%s 2", nm);
-        ins_copy_cart((uint8_t)c, (uint8_t)id, v);
-        cl_refill(); cl_select(id);
-        ui_toast(ui_txt_v(ui_txt_h(TX("# CLONED TO #"), c), ui_hex2(id)));
+        na[0] = (uint8_t)c;
+        if (act(A_CARTRIDGE_CLONE, na, 2) == ACT_OK) { cl_refill(); cl_select(id); }
     } else if (a == CM_RENAME) {
         rec_cart_t rc;
         if (rec_cart((uint8_t)c, &rc)) return;
         rec_cart_name(&rc, nm);
         ui_text_entry(ui_txt_h(TX("CARTRIDGE #"), c), nm, 12, B_EDIT, cl_rename_done);   /* (it copies its title) */
     } else if (a == CM_DELETE) {
-        cl_q_from = c; cl_ask(c, cl_uses((uint8_t)c), cl_delete);
+        cl_q_from = c; cl_ask(c, cl_uses((uint8_t)c), cl_delete_act);
     } else if (a == CM_MOVE) {
         cl.mv = 1; cl.mv_from = cl.mv_at = c; ui_toast_t(TX("SELECT MOVES IT, SEL PUTS IT DOWN"));
     } else if (a == CM_AUTO) ui_auto_level_all(c, 0);
@@ -1848,6 +1849,122 @@ static void cl_pick(int a)
     } else if (a == CM_REVERT) {
         ui_ask_revert(ui_txt_h(TX("REVERT CARTRIDGE # TO SAVED?"), c), 0, cl_revert_go);   /* (it copies its lines) */
     }
+}
+/* INSTRUMENTS' actions (act.h): on the cartridge and slots they name, whatever the screen (det stands in for the cursor
+ * while one is made); an edit refused on the way: ACT_FULL */
+static int fill_put(int fill, int src, int pat);
+static int in_do(int id, const uint8_t *p)
+{
+    uint8_t s[MAXSLOT], was[MAXSLOT];
+    char nm[16], v[24];
+    rec_cart_t rc;
+    rec_sample_t sa;
+    int c = p[0], k = ins_kind((uint8_t)c), n, r0 = p[1], r1 = id == A_SLOTS_PASTE || id == A_CARTRIDGE_NEW || id == A_CARTRIDGE_CLONE ||
+                                                            id == A_CARTRIDGE_DELETE ? r0 : p[2];   /* (2 B ones) */
+    switch (id) {
+    case A_CARTRIDGE_NEW:                               /* kind, the number it made */
+        if (c < REC_DX7 || c > REC_CHIP || c == REC_FAV || ins_free_cart() != p[1]) return ACT_NOTMET;
+        return new_cart(c) < 0 ? ACT_NOTMET : ACT_OK;
+    case A_CARTRIDGE_CLONE:                             /* cartridge, the number it made */
+        if (!k || k == REC_FAV || ins_free_cart() != p[1] || rec_cart((uint8_t)c, &rc)) return ACT_NOTMET;
+        rec_cart_name(&rc, nm);
+        nm[9] = 0;
+        ui_fmt(v, sizeof v, "%s 2", nm);
+        ins_copy_cart((uint8_t)c, p[1], v);
+        ui_toast(ui_txt_v(ui_txt_h(TX("# CLONED TO #"), c), ui_hex2(p[1])));
+        return ACT_OK;
+    case A_CARTRIDGE_MOVE: case A_CARTRIDGE_DELETE:     /* cartridge (to), the references updated */
+        if (!k || c >= 0xF0 || (id == A_CARTRIDGE_MOVE && (r0 > 0xEF || rec_cart_taken((uint8_t)r0)))) return ACT_NOTMET;
+        cl_q_from = c; cl_q_to = r0;
+        q_uses = cl_uses((uint8_t)c);
+        if (id == A_CARTRIDGE_MOVE) cl_move(p[2]); else cl_delete(p[1]);
+        return ACT_OK;
+    }
+    if (!k) return ACT_NOTMET;
+    if (id == A_RENAME) { memcpy(v, p + 2, 12); v[12] = 0; }   /* (its name) */
+    if (id == A_RENAME && r0 == 0xFF) { ins_rename_cart((uint8_t)c, v); return ACT_OK; }   /* (the cartridge's) */
+    det = (uint16_t)(c << 8 | r0);
+    n = size();
+    int range = id == A_SLOTS_COPY || id == A_SLOTS_INIT || id == A_SLOTS_DELETE || id == A_FAV_ADD || id == A_FAV_REMOVE;
+    if (r0 >= n || ((range || id == A_SLOTS_MOVE || id == A_SLOTS_SWAP) && r1 >= n) || (range && r1 < r0)) return ACT_NOTMET;
+    switch (id) {
+    case A_FUSION_NEW:                                  /* cartridge, slot, 1 FILL, the instrument (2 B), the pattern made */
+        if (k != REC_FUSION || p[5] != rec_free_pattern() || (used(s) && s[0] != 0xFF && ui_pattern_rows(s[0])) ||
+            (p[2] && !ui_inst_name((uint16_t)(p[3] << 8 | p[4]), nm)))
+            return ACT_NOTMET;
+        return fill_put(p[2], p[3] << 8 | p[4], p[5]) ? ACT_FULL : ACT_OK;
+    case A_SAMPLE_SET: case A_SAMPLE_REPLACE: case A_SAMPLE_INSTRUMENT_NEW:   /* cartridge, slot, sample */
+        if (k != REC_SAMPLER || !pickable(r1) || !used(was) == (id != A_SAMPLE_INSTRUMENT_NEW)) return ACT_NOTMET;
+        if (id == A_SAMPLE_SET) { memcpy(s, was, sizeof s); whole(s, r1); }
+        else new_inst(s, r1);                           /* (REPLACE: every value a new instrument's; its name following
+                                                         * when it was the old sample's) */
+        if (id == A_SAMPLE_REPLACE) {
+            char inm[16];
+            rec_slot_name(REC_SAMPLER, was, inm);
+            if (!sample_info(was[0], &sa, nm) || strcmp(inm, nm)) ins_name_set(s, ins_name_pos(REC_SAMPLER), 10, inm);
+        }
+        if (id == A_SAMPLE_SET && !memcmp(s, was, (size_t)rec_slot_size(REC_SAMPLER))) return ACT_SKIP;
+        return put_slot(r0, s) ? ACT_FULL : ACT_OK;
+    case A_RENAME:                                      /* cartridge, slot; the name (12 B, 0 after it) */
+        if (!used(s)) return ACT_NOTMET;
+        ins_name_set(s, ins_name_pos(k), 10, v);
+        return put_slot(r0, s) ? ACT_FULL : ACT_OK;
+    case A_SLOTS_COPY:                                  /* (into the clipboard: the playback's is the player's) */
+        st.clip_n = 0;
+        st.clip_kind = k;
+        for (int j = r0; j <= r1 && st.clip_n < CLIP_SLOTS; j++, st.clip_n++) clip_used[st.clip_n] = (uint8_t)ins_slot_bytes((uint8_t)c, j, clip[st.clip_n]);
+        return ACT_OK;
+    case A_SLOTS_PASTE:
+        if (!st.clip_n || st.clip_kind != k) return ACT_NOTMET;
+        for (int j = 0; j < st.clip_n && r0 + j < n; j++) if (put_slot(r0 + j, clip_used[j] ? clip[j] : 0)) return ACT_FULL;
+        return ACT_OK;
+    case A_SLOTS_INIT:                                  /* (a sampler's: its sample kept, a new instrument's values; an
+                                                         * empty slot left empty: an instrument needs a sample) */
+        for (int j = r0; j <= r1; j++) {
+            if (k != REC_SAMPLER) ins_init(k, s);
+            else if (ins_slot_bytes((uint8_t)c, j, s)) new_inst(s, s[0]);
+            else continue;
+            if (put_slot(j, s)) return ACT_FULL;
+        }
+        return ACT_OK;
+    case A_SLOTS_DELETE:                                /* (a FAVORITES one's: the favourites go, their sources stay; FB
+                                                         * emptied is the firmware's own again: its record goes) */
+        if (k == REC_FAV) {
+            for (int j = r0; j <= r1; j++) if (put_slot(j, 0)) return ACT_FULL;
+            if (c == UI_FB) fb_tidy();
+            return ACT_OK;
+        }
+        q_mode = Q_DELETE; q_r0 = r0; q_r1 = r1; q_uses = 0;
+        for (int j = r0; j <= r1; j++) if (ins_slot_bytes((uint8_t)c, j, s)) q_uses += ed_inst_uses((uint16_t)(c << 8 | j));
+        change(p[3]);
+        return ACT_OK;
+    case A_SLOTS_MOVE: case A_SLOTS_SWAP:               /* cartridge, from, to: MOVE to an empty slot */
+        if (!used(s) || r0 == r1 || (id == A_SLOTS_MOVE && ins_slot_bytes((uint8_t)c, r1, was))) return ACT_NOTMET;
+        q_mode = id == A_SLOTS_MOVE ? Q_MOVE : Q_SWAP; q_from = r0; q_at = r1;
+        q_uses = k == REC_FAV ? 0 : ed_inst_uses((uint16_t)(c << 8 | r0)) + (q_mode == Q_SWAP ? ed_inst_uses((uint16_t)(c << 8 | r1)) : 0);
+        change(p[3]);
+        return ACT_OK;
+    case A_FAV_ADD: case A_FAV_REMOVE:
+        if (k == REC_FAV || fav_item(r0, r1) != (id == A_FAV_ADD ? S_ADDTO : S_UNFAV)) return ACT_SKIP;
+        if (id == A_FAV_ADD) return fav_add(r0, r1);
+        fav_remove(r0, r1);
+        return ACT_OK;
+    default:                                            /* FAV_SET: FAVORITES, its slot, the instrument it names */
+        if (k != REC_FAV || !ui_inst_name((uint16_t)(r1 << 8 | p[3]), nm)) return ACT_NOTMET;
+        s[0] = (uint8_t)r1; s[1] = p[3]; s[2] = 0;
+        if (put_slot(r0, s)) return ACT_FULL;
+        if (ui_cur.place == det) ui_set_inst(det);      /* (the instrument follows) */
+        return ACT_OK;
+    }
+}
+int in_act(int id, const uint8_t *p)
+{
+    uint16_t d = det, f0 = ui_edit_fails();
+    int r = in_do(id, p);
+    det = d;
+    if (r == ACT_OK && ui_edit_fails() != f0) r = ACT_FULL;   /* (an edit refused on the way: said) */
+    ui_dirty();
+    return r;
 }
 static void cl_menu(void)
 {
@@ -1878,7 +1995,7 @@ static int cl_tap(ui_overlay_t *o, int b)
         if (b == B_SEL) {
             cl.mv = 0;
             if (cl.mv_at != cl.mv_from) {
-                cl_q_from = cl.mv_from; cl_q_to = cl.mv_at; cl_ask(cl.mv_from, cl_uses((uint8_t)cl.mv_from), cl_move);
+                cl_q_from = cl.mv_from; cl_q_to = cl.mv_at; cl_ask(cl.mv_from, cl_uses((uint8_t)cl.mv_from), cl_move_act);
             }
         }
         return 1;
@@ -1980,7 +2097,7 @@ static int sm_users(int num)                    /* every sampler's instruments t
         rec_cart_t c;
         if (rec_cart(carts[i], &c) || c.kind != REC_SAMPLER) continue;    /* (an old sampler: never touched) */
         for (int s = 0; s < c.nslots; s++) {
-            const uint8_t *x = rec_slot(&c, (uint8_t)s);
+            const uint8_t *x = rec_slot(&c, (uint8_t)s, 0);
             rec_sinst_t si;
             if (!x) continue;
             rec_sampler_inst(x, &si);
@@ -2064,22 +2181,15 @@ static void sm_put(int num)                     /* ENV's pick */
     uint8_t s[MAXSLOT], was[MAXSLOT];
     char inm[16], snm[16];
     rec_sample_t sa;
-    if (sm.mode == SM_INST) { if (used(s)) { whole(s, num); put_slot(slot(), s); } return; }
-    if (sm.mode == SM_REPLACE) {                /* every value a new instrument's; its name following when it was the
-                                                 * old sample's */
-        if (!used(was)) return;
-        new_inst(s, num);
-        rec_slot_name(REC_SAMPLER, was, inm);
-        if (!sample_info(was[0], &sa, snm) || strcmp(inm, snm)) ins_name_set(s, ins_name_pos(REC_SAMPLER), 10, inm);
-        put_slot(slot(), s);
-        return;
-    }
-    new_inst(s, num);                           /* CREATE: a new instrument there */
+    uint8_t a[3] = {cart(), (uint8_t)slot(), (uint8_t)num};
+    (void)s; (void)was; (void)inm; (void)snm; (void)sa;
+    if (sm.mode == SM_INST) { act(A_SAMPLE_SET, a, 3); return; }
+    if (sm.mode == SM_REPLACE) { act(A_SAMPLE_REPLACE, a, 3); return; }
     if (sm.edit) {                              /* (EDIT's: edit mode on it, as it was at EDIT should HOME leave it) */
         st.edit = 1; st.page = 0; st.group = 0; st.last = -1; st.changed = 0;
-        ui_edit_session(1);
+        edit_begin();
     }
-    put_slot(slot(), s);
+    act(A_SAMPLE_INSTRUMENT_NEW, a, 3);         /* CREATE: a new instrument there */
 }
 static int sm_tap(ui_overlay_t *o, int b)
 {
@@ -2190,20 +2300,25 @@ static void fill_fn(int t, int r, rec_cell_t *c, void *a)
     c->cart = (uint8_t)(fill_src >> 8);
     c->slot = (uint8_t)fill_src;
 }
-static void fill_make(int fill)
+static int fill_put(int fill, int src, int pat)         /* FUSION_NEW: the pattern made (filled with src), the slot on it */
 {
     uint8_t s[MAXSLOT];
     char nm[16];
-    ed_new_pattern((uint8_t)fill_pat, 4, 128, 0);
-    if (fill) ed_rewrite((uint8_t)fill_pat, 0, 0, fill_fn, 0, -1, -1, -1);
+    fill_src = src; fill_pat = pat;
+    ed_new_pattern((uint8_t)pat, 4, 128, 0);
+    if (fill) ed_rewrite((uint8_t)pat, 0, 0, fill_fn, 0, -1, -1, -1);
     if (!used(s)) {
         ins_init(REC_FUSION, s);
-        ui_fmt(nm, sizeof nm, T("FUSION %02X"), fill_pat);
+        ui_fmt(nm, sizeof nm, T("FUSION %02X"), pat);
         ins_name_set(s, ins_name_pos(REC_FUSION), 10, nm);
     }
-    s[0] = (uint8_t)fill_pat;
-    put_slot(slot(), s);
-    ed_editor_open((uint8_t)fill_pat, 0x3C + 12 * ui_cur.octave, 0, ui_cur.inst);
+    s[0] = (uint8_t)pat;
+    return put_slot(slot(), s);
+}
+static void fill_make(int fill)                         /* by hand: FUSION_NEW, then the EDITOR on its pattern */
+{
+    uint8_t a[6] = {cart(), (uint8_t)slot(), (uint8_t)fill, (uint8_t)(fill_src >> 8), (uint8_t)fill_src, (uint8_t)fill_pat};
+    if (act(A_FUSION_NEW, a, 6) == ACT_OK) ed_editor_open((uint8_t)fill_pat, 0x3C + 12 * ui_cur.octave, 0, ui_cur.inst);
 }
 static void fill_ask(void);
 static void fill_answer(int a)
@@ -2259,7 +2374,7 @@ static void fusion_new_go(void)
 static void fusion_new(void) { ed_own_ask(fusion_new_go); }      /* (it ends in the EDITOR: its own pattern's warning first) */
 
 /* ----------------------------------------------------------------------------- the screen --- */
-static void cart_name_done(const char *name) { if (name) ins_rename_cart(cart(), name[0] ? name : T("NO NAME")); }
+static void cart_name_done(const char *name) { rename_act(cart(), 0xFF, name); }
 static const char *p_name(void) { static char nm[16]; rec_cart_t c; if (rec_cart(cart(), &c)) return ""; rec_cart_name(&c, nm); return nm; }
 static void p_name_edit(void)
 {
@@ -2364,13 +2479,7 @@ static void knob(int e, int s, int coarse)
     else if (e == K_ALG) { st.mark = -1; set_inst(cart(), ui_clamp(slot() + sign(s) * 8, 0, size() - 1)); }
     else if (e == K_K1) step_cart(sign(s));
 }
-static void pattern_pick(int n)
-{
-    uint8_t s[MAXSLOT];
-    if (!used(s)) return;
-    s[0] = (uint8_t)n;
-    put_slot(slot(), s);
-}
+static void pattern_pick(int n) { act_field(REC_FUSION, cart(), slot(), 0, n); }   /* (FUSION_PATTERN_SET: its PATTERN) */
 static int tap(int b)
 {
     uint8_t s[MAXSLOT];
@@ -2388,7 +2497,7 @@ static int tap(int b)
         if (kind() == REC_SAMPLER && !has) { sm_open(SM_CREATE, -1, 1); return 1; }   /* (CREATE's pick, then edit mode) */
         if (!has) { ui_toast_t(TX("EMPTY SLOT: SEL, INIT")); return 1; }
         st.edit = 1; st.page = 0; st.group = 0; st.last = -1; st.changed = 0;
-        ui_edit_session(1);                             /* the mode's copy: HOME puts back what it changed */
+        edit_begin();
         return 1;
     }
     if (b == B_SEQ && st.edit) {

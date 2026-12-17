@@ -12,6 +12,7 @@
 #include "../store/seed.h"
 #include "../ui/ui_core.h"
 #include "../ui/ui_data.h"
+#include "../ui/act.h"
 
 /* (a platform without MIDI, the host tests' fakes, links plat_weak.c's no-ops, never defined here) */
 
@@ -729,8 +730,8 @@ static void note_on(uint8_t note, uint8_t vel)
         return;
     }
     {                                   /* past the keys' range: it plays the current instrument */
-        pl_inst_t in = {(uint8_t)(ui_cur.inst >> 8), (uint8_t)ui_cur.inst};
-        player_key_on(note, in, vel);
+        uint8_t a[2] = {note, vel};
+        act(A_NOTE_ON, a, 2);
         note_key[note] = 0xFFu;
     }
 }
@@ -740,7 +741,7 @@ static void note_end(uint8_t note)
     uint8_t k = note_key[note];
     note_key[note] = 0;
     if (k == 0xFFu)
-        player_key_off(note);
+        act(A_NOTE_OFF, &note, 1);
     else if (k)
         press(&in_key, k - 1, 0);
 }
@@ -849,7 +850,11 @@ static void message(const plat_midi_t *e)
         program(d1);
         break;
     case 14u:
-        player_keys_bend((int16_t)(((int)(d1 | d2 << 7) - 8192) / 64));    /* ±2 semitones, in 1/64 */
+        {
+            int b = ((int)(d1 | d2 << 7) - 8192) / 64;      /* ±2 semitones, in 1/64 */
+            uint8_t a[2] = {(uint8_t)b, (uint8_t)(b >> 8)};
+            act(A_NOTE_BEND, a, 2);
+        }
         break;
     default:
         break;

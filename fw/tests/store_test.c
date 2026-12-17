@@ -783,7 +783,7 @@ static int sdc_inst(uint8_t cart, int slot)     /* the sample an instrument name
     rec_cart_t c;
     rec_sinst_t si;
     if (rec_cart(cart, &c) || c.kind != REC_SAMPLER) return -2;
-    const uint8_t *x = rec_slot(&c, (uint8_t)slot);
+    const uint8_t *x = rec_slot(&c, (uint8_t)slot, 0);
     if (!x) return -1;
     rec_sampler_inst(x, &si);
     return si.sample;
@@ -2516,7 +2516,7 @@ static void t_builtin_extras(void)
 {
     static const uint8_t song[8] = { 'K', 'E', 'Y', 'S', 1, 2, 3, 4 };
     static const uint8_t epat[5] = { 8, 63, 1, 0, 0 };
-    const builtin_rec_t s = { REC_SONG, 0xFE, 0, 1, sizeof song, song }, p = { REC_PATTERN, 0xFE, 0, 1, sizeof epat, epat };
+    const builtin_rec_t s = { REC_SONG, 0xFE, 0, 1, sizeof song, song, 0 }, p = { REC_PATTERN, 0xFE, 0, 1, sizeof epat, epat, 0 };
     fake_reset();
     store_builtin_extra(&s);
     store_builtin_extra(&p);
@@ -2568,7 +2568,7 @@ static void t_favorites(void)
     CHECK(store_edit_put(REC_FAV, 0x10, 0, 1, b, 19) == STORE_OK && store_piece(REC_FAV, 0x10, 0, &l) && l == 3,
           "a FAVORITES cartridge: its slots, 3 B pieces");
     CHECK(!rec_cart(0x10, &c) && c.kind == REC_FAV && c.nslots == 3 && rec_fav(&c, 0) && rec_fav(&c, 0)[1] == 5 &&
-          !rec_fav(&c, 1) && rec_fav(&c, 2)[0] == 0xF0 && !rec_slot(&c, 0), "read: its favourites, an empty one, no instrument");
+          !rec_fav(&c, 1) && rec_fav(&c, 2)[0] == 0xF0 && !rec_slot(&c, 0, 0), "read: its favourites, an empty one, no instrument");
     CHECK(edits_saved() == STORE_OK && store_get(REC_FAV, 0x10, 0, &l, 0) && l == 19, "saved, 19 B");
     store_init();
     CHECK(!rec_cart(0x10, &c) && c.kind == REC_FAV && rec_fav(&c, 2) && store_list(REC_FAV, nums, 8) == 2 &&

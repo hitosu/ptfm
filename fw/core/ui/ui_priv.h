@@ -86,6 +86,11 @@ void ua_input(plat_input_t *in, const plat_input_t *last);
  * automation plays, the time recorded for the pass it plays (so a turn's steps come out as recorded) */
 extern uint32_t ui_in_t;
 int ua_state(void);
+void ua_record_actions(int on);
+int ui_song_play(int song, int pos, int row, int mode);   /* the PLAY action of a song (act.c) */
+void ui_play_song_m(uint8_t song, int from, int mode);    /* ui_play_song, mode 1: SONGS' play mode taking hold */
+int ui_cut(int on);                     /* CUT on / off (the actions CUT_BEGIN / CUT_END) */
+void ui_songs_mode(uint8_t song);       /* SONGS' play mode takes hold for the song */          /* the record mode: 1 ACTIONS, 0 CONTROLS */
 void ua_reverted(void);                 /* REVERT ALL: a recording or a playback ends */
 void ui_go_back(const ui_screen_t *s);  /* back to s from AUTOMATIONS, as if it had not opened (FX's origin kept) */
 int ua_slot(void);

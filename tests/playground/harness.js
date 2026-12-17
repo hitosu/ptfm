@@ -72,7 +72,7 @@ ctx.window = ctx;
 vm.createContext(ctx);
 const FILES = ["panel/layout.js", "playground/fonts.js", "playground/lcd.js", "playground/content.js", "playground/draw.js",
                "playground/model.js", "playground/cmds.js", "playground/help.js", "playground/dsp-core.js", "playground/dsp-dx7.js", "playground/dsp-synth.js",
-               "playground/dsp-chip-tables.js", "playground/dsp-chip.js", "playground/dsp-fx.js", "playground/audio.js", "playground/player.js", "playground/ui.js", "playground/ctl.js", "playground/scr-grid.js",
+               "playground/dsp-chip-tables.js", "playground/dsp-chip.js", "playground/dsp-fx.js", "playground/audio.js", "playground/player.js", "playground/ui.js", "playground/act.js", "playground/ctl.js", "playground/scr-grid.js",
                "playground/scr-songs.js", "playground/scr-editor.js", "playground/scr-instr.js", "playground/fx-pics.js", "playground/scr-play.js", "playground/scr-loops.js", "playground/scr-dj.js",
                "playground/scr-hear.js", "playground/scr-auto.js"];
 for (const f of FILES) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx, { filename: f });

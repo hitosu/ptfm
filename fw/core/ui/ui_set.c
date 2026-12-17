@@ -12,6 +12,7 @@
 #include "../play/loops.h"
 #include "../store/store.h"
 #include "../fx/fx.h"
+#include "act.h"
 
 /* OUTPUT: SYNC PULSE L / R put a click on that side at every half beat, the music in mono on the other
  * (specs/connections.md#clock) */
@@ -341,6 +342,31 @@ void ui_gate_set(int i, const uint8_t *steps)
     gate_pack(i, steps);
     fx_gate_pattern(16 + (i & 15), steps);
     ui_settings_changed();
+}
+/* FIELD_SET of the settings (act.h): KEYS DRY, the KEYS column, a GATE pattern's step */
+int ui_set_field(int item, int f, int32_t v)
+{
+    uint8_t st[16];
+    if (item == 0 && f == AF_KEYS_DRY && (v == 0 || v == 1)) {
+        if (ui_set[S_KEYS_FX] == v) return ACT_SKIP;
+        ui_set[S_KEYS_FX] = (int16_t)v;
+        ui_settings_changed();
+        ui_settings_apply(S_KEYS_FX);
+        return ACT_OK;
+    }
+    if (item == AF_KEYS && f >= 0 && f < RM_N) {
+        if ((f == RM_LEVEL ? ui_set[S_KEYS_GAIN] : ui_keys_mix[f]) == v) return ACT_SKIP;
+        ui_keys_mix_set(f, (int)v);
+        return ACT_OK;
+    }
+    if (item >= 0x10 && item < 0x20 && f >= 0 && f < 16 && v >= 0 && v <= 4) {
+        ui_gate_get(item - 16, st);
+        if (st[f] == v) return ACT_SKIP;
+        st[f] = (uint8_t)v;
+        ui_gate_set(item - 16, st);
+        return ACT_OK;
+    }
+    return ACT_NOTMET;
 }
 void ui_gates_to_sound(void)
 {

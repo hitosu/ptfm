@@ -746,6 +746,13 @@ static const uint8_t *builtin_get(uint8_t kind, uint8_t num, uint8_t sub, uint32
     if (ver) *ver = b->ver;
     return b->data;
 }
+/* the packed built-in cartridge whose record a read gave (p: its first bytes), else 0 (bytes in place) */
+const builtin_rec_t *store_builtin_packed(const uint8_t *p)
+{
+    for (int i = 0; p && i < builtin_count; i++)
+        if (builtin_recs[i].data == p) return builtin_recs[i].pk ? &builtin_recs[i] : 0;
+    return 0;
+}
 /* the flash's record (the user area in place, or the firmware's built-in one), the record the edits lie over: a
  * pattern's, a cartridge's or LOOPS' left out while their thing's entry says so (a built-in thing's own then) */
 static const uint8_t *flash_rec(uint8_t kind, uint8_t num, uint8_t sub, uint32_t *len, uint8_t *ver, int hide)
@@ -840,7 +847,7 @@ int store_read(uint8_t kind, uint8_t num, uint8_t sub, uint32_t off, void *dst, 
         return 0;
     }
     if (r.area == STORE_AREA_BUILTIN) {
-        memcpy(dst, builtin_find(kind, num, sub)->data + off, n);
+        bi_read(builtin_find(kind, num, sub), off, (uint8_t *)dst, n);
         return 0;
     }
     return rd(r.addr + STORE_HDR + off, dst, n);
@@ -982,7 +989,8 @@ static const uint8_t *loops_part(uint8_t kind, uint8_t num, uint32_t sub, uint32
 }
 /* The flash's piece (what an edit's piece lies over): 1 with its bytes (a track with no stream: a lone 0x00; a slot not
  * stored: none, len 0), 0 when the flash has no such thing (or it cannot be read now) */
-static int flash_piece(uint8_t kind, uint8_t num, uint32_t id, const uint8_t **p, uint32_t *len, uint8_t *ver)
+static int flash_piece(uint8_t kind, uint8_t num, uint32_t id, const uint8_t **p, uint32_t *len, uint8_t *ver,
+                       uint8_t *buf)            /* (a packed built-in's slot unpacked there: BI_SLOT_MAX bytes) */
 {
     const uint8_t *q;
     uint32_t l;
@@ -1020,7 +1028,12 @@ static int flash_piece(uint8_t kind, uint8_t num, uint32_t id, const uint8_t **p
     if (!(q = flash_get(kind, num, 0, &l, ver))) return 0;
     uint32_t sz = SLOT_SZ[kind], n = l >= CART_HEAD ? q[9] : 0u;
     if (id == STORE_PC_HEAD) { *p = q; *len = CART_HEAD <= l ? CART_HEAD : l; }
-    else if (id < n && CART_HEAD + sz * (id + 1u) <= l) { *p = q + CART_HEAD + sz * id; *len = sz; }
+    else if (id < n && CART_HEAD + sz * (id + 1u) <= l) {
+        const builtin_rec_t *b = store_builtin_packed(q);
+        if (b) bi_slot(b, id, buf);
+        *p = b ? buf : q + CART_HEAD + sz * id;
+        *len = sz;
+    }
     return 1;
 }
 /* the flash has (kind, num, sub) but it cannot be read (a guard: the user area always reads in place) */
@@ -1034,8 +1047,8 @@ static int as_flash(uint8_t kind, uint8_t num, uint32_t id, uint8_t ver, const u
 {
     const uint8_t *q;
     uint32_t ql;
-    uint8_t qv = 0;
-    if (flash_piece(kind, num, id, &q, &ql, &qv) != 1)      /* (nothing there: an empty track or slot is as none) */
+    uint8_t qv = 0, buf[BI_SLOT_MAX];
+    if (flash_piece(kind, num, id, &q, &ql, &qv, buf) != 1)      /* (nothing there: an empty track or slot is as none) */
         return is_cart(kind) ? id < 0x100u && len == SLOT_SZ[kind] && slot_empty(kind, b) : id < 16u && len == 1u && !b[0];
     if (!q) return is_cart(kind) && id < 0x100u && len == SLOT_SZ[kind] && slot_empty(kind, b);
     return qv == ver && ql == len && !memcmp(q, b, len);
@@ -1335,6 +1348,7 @@ static uint32_t build_cart(uint8_t kind, uint8_t num, uint8_t *b, uint32_t max)
     uint32_t fl = 0, hl = CART_HEAD, sz = SLOT_SZ[kind], hlen = 0, n, fn, at, l, s;
     uint8_t fv;
     const uint8_t *f = flash_get(kind, num, 0, &fl, &fv), *h = store_piece(kind, num, STORE_PC_HEAD, &hlen), *q;
+    const builtin_rec_t *bp = store_builtin_packed(f);
     if (!f && flash_lost(kind, num, 0)) return 0;
     if (!h) { h = f; hlen = fl; }
     if (!h || hlen < 10u) return 0;
@@ -1343,11 +1357,12 @@ static uint32_t build_cart(uint8_t kind, uint8_t num, uint8_t *b, uint32_t max)
     at = hl + sz * n;
     if (at > max) return 0;
     memset(b, 0, hl);
-    memcpy(b, h, hlen < hl ? hlen : hl);
+    if (h == f && bp) bi_read(bp, 0, b, hl);
+    else memcpy(b, h, hlen < hl ? hlen : hl);
     for (s = 0; s < n; s++) {
         uint8_t *d = b + hl + sz * s;
         if ((q = store_piece(kind, num, (uint16_t)s, &l)) && l == sz) memcpy(d, q, sz);
-        else if (f && s < fn && hl + sz * (s + 1u) <= fl) memcpy(d, f + hl + sz * s, sz);
+        else if (f && s < fn && hl + sz * (s + 1u) <= fl) { if (bp) bi_slot(bp, s, d); else memcpy(d, f + hl + sz * s, sz); }
         else slot_clear(kind, d);
     }
     return at;

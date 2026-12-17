@@ -76,6 +76,14 @@ void disk_put(uint8_t kind, uint8_t num, uint8_t sub, const uint8_t *p, uint32_t
     recs[i].p = p;
 }
 
+const builtin_rec_t *store_builtin_packed(const uint8_t *p)
+{
+    int i;
+    for (i = 0; p && i < builtin_count; i++)
+        if (builtin_recs[i].data == p) return builtin_recs[i].pk ? &builtin_recs[i] : 0;
+    return 0;
+}
+
 static int builtin_kind(uint8_t kind) { return (kind >= REC_DX7 && kind <= REC_CART_LAST) || kind == REC_PATTERN; }
 
 const uint8_t *store_get(uint8_t kind, uint8_t num, uint8_t sub, uint32_t *len, uint8_t *ver)

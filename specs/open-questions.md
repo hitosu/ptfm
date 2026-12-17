@@ -89,7 +89,7 @@ playground), and its item leaves this file: the specs and the proposals are the 
 
 - **The keys' aftertouch, further** ([proposals/202611221230-key-velocity.md](proposals/202611221230-key-velocity.md),
   section 7): a held key's pressure makes its own notes louder (LOOPS' stage's keys too), and an EDITOR take and LOOPS'
-  stage write it as volumes alone ([hardware.md](hardware.md#the-keys-velocity)); open: AUTOMATIONS' events, other
+  stage write it as volumes alone ([hardware.md](hardware.md#the-keys-velocity)); open: other
   destinations (a modulation, MIDI OUT's channel pressure in play). Also open there: a key's own calibration, the top
   row read through PA10, the release's velocity.
 - **The second core, what is left** ([second-core.md](second-core.md)):

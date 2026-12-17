@@ -24,6 +24,12 @@ node tests/playground/harness.js tests/playground/favorites.js   # (FAVORITES, F
 node tests/playground/harness.js tests/playground/samples.js     # (samples numbered on their own: THE SAMPLES list, REPLACE SAMPLE, CREATE, the tools ...)
 node tests/playground/harness.js tests/playground/lists_s.js     # (menus, properties, the MIDI page and the cartridge list in FONT_S: rows of one line or two)
 node tests/playground/harness.js tests/playground/automations.js # (AUTOMATIONS: recording, playing, the menu, SAVE; fw/tests/ui3_test.c's steps, its shots' twins)
+node tests/playground/harness.js tests/playground/auto_actions.js # (AUTOMATIONS of actions: mutes, notes, FX, the transport, punch-ins, version 2)
+node tests/playground/harness.js tests/playground/auto_loops.js   # (... of LOOPS' actions)
+node tests/playground/harness.js tests/playground/auto_editor.js  # (... of the EDITOR's actions)
+node tests/playground/harness.js tests/playground/auto_instr.js   # (... of INSTRUMENTS' actions)
+node tests/playground/harness.js tests/playground/auto_songs.js   # (... of SONGS' and PLAYBACK's actions)
+node tests/playground/harness.js tests/playground/auto_leftovers.js   # (... the EDITOR's PLAY, KEYS_PROPS, FUSION_NEW, AUTO LEVEL, the eraser)
 node tests/playground/harness.js tests/playground/velocity.js    # (the keys' velocity's twins: the map, the panel's press point, the top row, CONSTANT, MIDI CONTROLLER's aftertouch)
 node tests/playground/sound.js
 node tests/playground/ghosts.js                                    # (the pool's ghosts: the firmware's cases on the worklet's twin)

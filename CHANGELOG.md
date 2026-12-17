@@ -15,6 +15,34 @@ Each change is one entry, its kind first:
 - **BUG:** something fixed;
 - **REMOVED:** something taken out.
 
+## 1.3 (2026-12-17)
+
+- FEATURE: AUTOMATIONS records in one of two modes, picked by the menu's last item (`RECORD MODE: CONTROLS` /
+  `RECORD MODE: ACTIONS`; `RECORD: ACTIONS` said at the switch): CONTROLS, every key, button and knob, as before, or
+  ACTIONS, what the controls changed (a track muted, a knob's value, a note played, a cell written). The mode holds for
+  every recording, HOME, ARP, REC's too; each slot plays as it was recorded. CONTROLS at every power-on.
+- FEATURE: ACTIONS records on every screen PLAY, the pause and the way back to the start, REC's CUT, HOME's mutes and
+  solos, and the notes played with the current instrument (their pressure and MIDI's pitch bend too); FX's knobs,
+  switches, RESET, MOVE, ROUTING, the MIXER, GATE's steps, the punch-ins and BYPASS; LOOPS' selection, mutes, solos,
+  edits, properties, stage, keys, arming and sets; the EDITOR's cells, cursor, blocks, rows and patterns, relative to
+  the cursor; INSTRUMENTS' sounds, names, slots, cartridges and FAVORITES; SONGS' songs, properties, order and play
+  mode; PLAYBACK's steps, jumps, speed and volume. Going to other screens, menus and scrolling are left out, and so is
+  the time before the first change. Not recorded in ACTIONS: DJ, SETTINGS, the instrument picked, SAVE, the REVERTs,
+  BACK TO BUILT-IN, the EDITOR's takes and RECORD PATTERN, RECORD LIVE, AUTO LEVEL ALL, a stage key's pressure.
+- FEATURE: An ACTIONS automation plays where it is started, on any screen, and leaves the controls free: play the keys,
+  turn knobs, change screens beside it (the later of two changes of one thing stands). PLAY on its slot, or its white
+  key in HOME's combination, stops it; another slot's plays that one in its place. A change already there is passed
+  over, as is the end of something the player holds; a change that cannot be made stops it
+  (`AUTOMATION 03 CAN'T GO ON`), what it made kept.
+- CHANGE: AUTOMATIONS: REC, or HOME, ARP, REC and a white key, while an ACTIONS automation plays: `ONE AUTOMATION AT A
+  TIME`. CLEAR, COMPACT or REVERT of the automation playing stops it first. COMPACT on an ACTIONS slot: `NOTHING TO
+  COMPACT`.
+- CHANGE: AUTOMATIONS' help page names ACTIONS and RECORD MODE.
+- CHANGE: The EDITOR page's AUTOMATIONS tab shows CONTROLS slots only: a file holding an ACTIONS slot is kept as it is,
+  shown dim. A firmware before 1.3 shows an ACTIONS slot as `EMPTY` and keeps it.
+- CHANGE: The built-in instruments are kept packed in the firmware, for room. Every song sounds the same; a note's
+  start costs a little more, so at the heaviest load (DJ with two busy songs) a few more late halves can come.
+
 ## 1.2 (2026-12-07)
 
 - FEATURE: LOOPS' CONTROL mode has a screen of its own (SEQ tapped), in place of the loops' rows and the

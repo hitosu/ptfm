@@ -28,6 +28,7 @@
 #include "../play/live.h"
 #include "../play/rec.h"
 #include "../store/store.h"
+#include "act.h"
 
 const uint8_t LP_COL[12] = {C_LRED, C_YELLOW, C_LGREEN, C_LCYAN, C_LBLUE, C_LMAGENTA, C_BROWN, C_GREEN, C_CYAN, C_RED,
                             C_MAGENTA, C_LGREY};
@@ -211,6 +212,13 @@ static int edited(int r, uint32_t was, int rows)
     return 0;
 }
 static int set(int r) { return edited(r, ui_edit_used(), 0); }
+static int lres(int r, uint32_t was, int rows)   /* a change's result as an action's (act.h) */
+{
+    if (r == LP_NO) return ACT_NOTMET;
+    if (edited(r, was, rows)) return r == LP_FULL ? ACT_FULL : ACT_NOTMET;
+    return ACT_OK;
+}
+static int lp_prop(int f, int v) { return act_field(REC_LOOPS, 0, AF_PROPS, f, v); }   /* LOOPS_PROPS (and KEYS_MODE) */
 int lp_busy(int b)
 {
     if (counting()) { ui_refuse(b); return 1; }
@@ -552,6 +560,7 @@ static int land(int pos, int sp, int *wait, int *delay)
  * a note from before sounding into it cut there; MONO legato as MONO LEGATO says, heard now on the note held (a stage of
  * chords first made one lane for good); a fifth POLY note, or one the stage has no room for: neither heard nor written
  * (the header says why). A song recording writes it at its row. 1 written */
+static int16_t vel_play = -1;           /* a playback's note: its velocity as recorded (else the key's) */
 static int write_note(int n, int m, int row, int delay, int nx, int at)
 {
     st_ed_t ed;
@@ -577,7 +586,8 @@ static int write_note(int n, int m, int row, int delay, int nx, int at)
     memset(&c, 0, sizeof c);
     c.has = RC_NOTE | RC_VOL | LP_PLAYED;
     c.note = (uint8_t)m;
-    c.vol = (uint8_t)ui_key_vol(n);                     /* (a MIDI note's velocity, the key's own, or KEYS VOLUME) */
+    c.vol = (uint8_t)(vel_play >= 0 ? vel_play : ui_key_vol(n));   /* (a MIDI note's velocity, the key's own, or KEYS
+                                                         * VOLUME; a playback's: as recorded) */
     if (delay) loops_cmd_add(&c, 0x0E, 0xD0 | delay);
     if (mono) {
         int k = lp.cur;
@@ -929,17 +939,21 @@ static void stage_switch(void)
 }
 /* the stage's clear (EDIT held, EDIT's tap on + NEW LOOP, SEL's CLEAR STAGE): emptied, the selected loop heard again, and
  * on, as EDIT on a loop leaves it. Already empty: off, it just turns on; on, b blinks. Refused during a count-in */
-static void stage_clear(int b)
+static int stage_clear_do(void)         /* STAGE_CLEAR */
 {
-    if (lp_busy(b)) return;
+    if (counting()) return ACT_NOTMET;
     if (stage_has()) {
         clear_stage();
         lp.off = 0;
         stage_tell();
         ui_toast_t(TX("STAGE CLEARED"));
-    } else if (lp.off) stage_switch();
-    else ui_refuse(b);
+        return ACT_OK;
+    }
+    if (!lp.off) return ACT_SKIP;
+    stage_switch();
+    return ACT_OK;
 }
+static void stage_clear(int b) { if (!lp_busy(b) && act(A_STAGE_CLEAR, 0, 0) == ACT_SKIP) ui_refuse(b); }
 /* the keys while the stage is off and the loops play: each sounds at once in the stage's sound (the keys' instrument and
  * MONO / POLY, through the stage's column and LOOPS' effects), no QUANTIZE wait, written nowhere, on a lane of its own
  * (player.h: PL_LP_STAGE_KEYS' 4 on): POLY every key a note (a free lane, as many as the pool's voices can sound; all held,
@@ -993,7 +1007,7 @@ static void off_key_down(int n, int m)
     for (int k = 0; k < PL_LP_OFF_LANES && l < 0; k++) if (lp.ol[k] == 0xFF) l = k;
     if (l < 0) { l = lp.onext; lp.onext = (uint8_t)((l + 1) % PL_LP_OFF_LANES); }
     lp.ol[l] = (uint8_t)(n | (mono ? 0x80 : 0));
-    player_lp_note(PL_LP_STAGE_KEYS, 4 + l, (uint8_t)m, (uint8_t)ui_key_vol(n), -1, 0, glide);
+    player_lp_note(PL_LP_STAGE_KEYS, 4 + l, (uint8_t)m, (uint8_t)(vel_play >= 0 ? vel_play : ui_key_vol(n)), -1, 0, glide);
 }
 static int off_key_up(int n)            /* 1: key n held a lane of the stage-off keys (its note ended) */
 {
@@ -1005,10 +1019,11 @@ static int off_key_up(int n)            /* 1: key n held a lane of the stage-off
         }
     return 0;
 }
-static void off_keys_end(void)          /* the keys down while the stage is off, ended at once (leaving LOOPS, FX) */
+static void off_keys_end(void)          /* the keys down while the stage is off, ended at once (leaving LOOPS, FX): each a
+                                         * LOOPS_NOTE_OFF */
 {
     for (int k = 0; k < PL_LP_OFF_LANES; k++)
-        if (lp.ol[k] != 0xFF) { lp.ol[k] = 0xFF; player_lp_off(PL_LP_STAGE_KEYS, 4 + k, -1); }
+        if (lp.ol[k] != 0xFF) { uint8_t a[1] = {(uint8_t)(lp.ol[k] & 0x7F)}; act(A_LOOPS_NOTE_OFF, a, 1); }
 }
 
 /* --------------------------------------------------------------- REC and EDIT --- */
@@ -1048,19 +1063,21 @@ static void count_then(void)            /* armed, PLAY: after COUNT-IN (OFF: at 
  * next colour, the next loop's mix, the selection on + NEW LOOP again; a loop: its notes replaced, the instrument and
  * mode written, SHIFT 0); the stage emptied, what of it sounds going on as the loop's (loops_stage_write), and off till
  * REC or ARP turns it on; an arm ends */
-static int send(void)
+static int send_do(int to, int made)    /* STAGE_TO_LOOP: loop to, or 0xFF + NEW LOOP (made: the number it makes) */
 {
     char nm[8];
     uint32_t len, was = ui_edit_used();
-    if (store_stage_check(1) == STORE_ERR_STATE) { ui_refuse_t(B_REC, TX("STAGE NOT WRITTEN: STORAGE BUSY")); return 0; }
+    if ((to == 0xFF ? loops_n() >= LP_MAX || made != loops_n() : to >= loops_n()) || !stage_has()) return ACT_NOTMET;
+    if (store_stage_check(1) == STORE_ERR_STATE) { ui_refuse_t(B_REC, TX("STAGE NOT WRITTEN: STORAGE BUSY")); return ACT_NOTMET; }
     stop_writing();
+    if (loops_sel() != (to == 0xFF ? loops_n() : to)) loops_set_sel(to == 0xFF ? loops_n() : to);
     fit();
     int i = target(), newl = !on_loop();
     const uint8_t *s = store_stage(&len);
-    if (!s) return 0;
+    if (!s) return ACT_NOTMET;
     int r = loops_stage_write(i, s, len, (uint8_t)(ui_cur.inst >> 8), (uint8_t)ui_cur.inst, loops_keys_mono());
-    if (r == LP_BIG || r == LP_NO) { ui_refuse(B_REC); if (r == LP_BIG) ui_toast_t(TX("THE STAGE IS FULL")); return 0; }
-    if (edited(r, was, 0)) { ui_refuse(B_REC); return 0; }
+    if (r == LP_BIG || r == LP_NO) { ui_refuse(B_REC); if (r == LP_BIG) ui_toast_t(TX("THE STAGE IS FULL")); return ACT_NOTMET; }
+    if (edited(r, was, 0)) { ui_refuse(B_REC); return r == LP_FULL ? ACT_FULL : ACT_NOTMET; }
     if (newl) loops_set_sel(top_sel());                 /* (+ NEW LOOP again) */
     lp.ers = 0;
     lp.arm = ARM_NONE;
@@ -1069,40 +1086,43 @@ static int send(void)
     lp_loop_name(nm, i);
     ui_toast(ui_txt_v(newl ? T("STAGE AS #") : T("STAGE INTO #"), nm));
     stage_tell();
-    return 1;
+    return ACT_OK;
 }
 /* REC on the screen: the stage sent; empty: while the loops play refused (THE STAGE IS EMPTY), stopped it arms (again:
  * disarms). In ADJUST nothing (REC blinks). 1: a job done */
 static int rec_press(void)
 {
     if (lp.adj) { ui_refuse(B_REC); return 0; }
-    if (stage_has()) return send();
+    if (stage_has()) {
+        uint8_t a[2] = {(uint8_t)(on_loop() ? loops_sel() : 0xFF), (uint8_t)loops_n()};
+        return act(A_STAGE_TO_LOOP, a, 2) == ACT_OK;
+    }
     if (lp_playing_here()) { ui_refuse_t(B_REC, TX("THE STAGE IS EMPTY")); return 0; }
-    if (lp.arm) { lp.arm = ARM_NONE; ui_toast_t(TX("CANCELLED")); return 1; }
-    lp.arm = ARM_WAIT;
+    if (lp.arm) { act(A_DISARM, 0, 0); return 1; }
+    act(A_ARM, &lp.kept, 1);
     return 1;
 }
 /* EDIT: the selected loop onto the stage as it is heard (its repeats written out, a note off where it rests or a repeat
  * is cut, its SHIFT applied), in place of what the stage held; its instrument and MONO / POLY the keys'; the stage on, if
  * it was off; OVERDUB, so the line keeps them; the loop silent at once. On + NEW LOOP the stage's clear; a stage it would
  * not fit: refused, saying why */
-static void edit_fill(void)
+static int fill_do(int i)               /* STAGE_FROM_LOOP */
 {
     char nm[8];
-    int i = loops_sel(), r;
-    if (!on_loop()) { stage_clear(B_EDIT); return; }
-    if (lp_busy(B_EDIT)) return;
+    int r;
+    if (i >= loops_n() || counting()) return ACT_NOTMET;
     uint32_t n = loops_heard(i, 0, STAGE_MOST);
     if (!n) r = STORE_ERR_BIG;
     else r = store_stage_check(n);
-    if (r) { ui_refuse(B_EDIT); refusal(r); return; }
+    if (r) { ui_refuse(B_EDIT); refusal(r); return ACT_NOTMET; }
     stop_writing();
+    if (i != loops_sel()) loops_set_sel(i);
     player_lp_stage_end(-1);                            /* (what of the stage sounds let go at once) */
     ui_set_inst(loops_inst(i));
     if (loops_keys_mono() != loops_mono(i)) set(loops_set_keys_mono(loops_mono(i)));
     n = loops_heard(i, ui_scratch, STAGE_MOST);
     r = n ? stage_put(ui_scratch, n) : STORE_ERR_BIG;
-    if (r) { refusal(r); return; }
+    if (r) { refusal(r); return ACT_NOTMET; }
     lp.st_rows = (uint8_t)loops_rows();
     lp.ers = 0;
     lp.off = 0;                                         /* (an explicit fill of the stage turns it on) */
@@ -1111,6 +1131,13 @@ static void edit_fill(void)
     stage_tell();                                       /* (the stage holds its notes: the loop silent at once) */
     lp_loop_name(nm, i);
     ui_toast(ui_txt_t(TX("# ON THE STAGE"), nm));
+    return ACT_OK;
+}
+static void edit_fill(void)
+{
+    uint8_t a[1] = {(uint8_t)loops_sel()};
+    if (!on_loop()) { stage_clear(B_EDIT); return; }
+    if (!lp_busy(B_EDIT)) act(A_STAGE_FROM_LOOP, a, 1);
 }
 /* the pattern recorder's REC (lp_rec.c): its stream onto the stage in place of what it held, checked whole first; the
  * keys down stop writing before it is made (their ends are written through ui_scratch); its instrument and POLY the
@@ -1407,47 +1434,65 @@ static void waits_tell(void)
 /* a solo, one loop at a time: loop i soloed alone, the others' solos off; on a soloed loop, its solo off. At once, or
  * (at_bar, the loops playing) at the next bar line, every solo that changes waiting with it; held again calling the
  * waits off */
-static void solo_one(int i, int at_bar)
+static int solo_set(int i, int on, int at_bar)   /* SOLO of LOOPS (ACT_*) */
 {
     uint16_t bit = (uint16_t)(1u << i), s = (uint16_t)loops_soloed_mask();
-    int on = !(s & bit);
     uint16_t to = on ? bit : (uint16_t)(s & ~bit);
+    if (i >= loops_n()) return ACT_NOTMET;
     if (at_bar && lp_playing_here()) {
         int was = lp.ws & bit;
+        if (!was && s == to) return ACT_SKIP;
         lp.ws = was ? 0 : (uint16_t)(s ^ to);
         waits_tell();
         if (!was) mutes_toast(i, 1, on, 1);
-        return;
+        return ACT_OK;
     }
+    if (s == to && !lp.ws) return ACT_SKIP;
     uint16_t keep = lp.ws;
     lp.ws = 0;
-    if (set(loops_set_mutes(loops_muted_mask(), to))) { lp.ws = keep; return; }
+    if (set(loops_set_mutes(loops_muted_mask(), to))) { lp.ws = keep; return ACT_FULL; }
     if (lp.wm || keep) waits_tell();
     mutes_toast(i, 1, on, 0);
     ui_dirty();
+    return ACT_OK;
 }
-/* loop i's mute (or solo: solo_one) switched: at once, or (at_bar, the loops playing) at the next bar line, held again
- * calling the wait off */
-static void toggle(int i, int solo, int at_bar)
+static int mute_set(int i, int on, int at_bar)   /* MUTE of LOOPS (ACT_*): at once, or (at_bar, the loops playing) at the
+                                                 * next bar line, one waiting there called off by its way back */
 {
-    if (i >= loops_n()) return;
-    if (solo) { solo_one(i, at_bar); return; }
     uint16_t bit = (uint16_t)(1u << i);
-    int on = !loops_muted(i);
+    if (i >= loops_n()) return ACT_NOTMET;
     if (at_bar && lp_playing_here()) {
         int was = lp.wm & bit;
+        if ((!!loops_muted(i) ^ !!was) == on) return ACT_SKIP;
         lp.wm ^= bit;
         waits_tell();
         if (!was) mutes_toast(i, 0, on, 1);
-        return;
+        return ACT_OK;
     }
     uint32_t keep = lp.wm & bit;
+    if (!!loops_muted(i) == on && !keep) return ACT_SKIP;
     lp.wm &= (uint16_t)~bit;
-    if (set(loops_set_muted(i, on))) { lp.wm |= (uint16_t)keep; return; }
+    if (set(loops_set_muted(i, on))) { lp.wm |= (uint16_t)keep; return ACT_FULL; }
     if (lp.wm | lp.ws || keep) waits_tell();            /* (the others still waiting, told again: the change now dropped
                                                          * them in the player) */
     mutes_toast(i, 0, on, 0);
     ui_dirty();
+    return ACT_OK;
+}
+/* loop i's mute or solo switched (MUTE / SOLO of LOOPS: p[2] on, bit 1 at the bar; SOLO's p[1] bit 6 off, bit 7 at the
+ * bar): at once, or (at_bar, the loops playing) at the next bar line, held again calling the wait off */
+static void toggle(int i, int solo, int at_bar)
+{
+    if (i >= loops_n()) return;
+    int w = at_bar && lp_playing_here();
+    uint8_t a[3] = {AT_LOOPS, (uint8_t)i, 0};
+    if (solo) {
+        a[1] |= (uint8_t)((loops_soloed_mask() >> i & 1 ? 0x40 : 0) | (w ? 0x80 : 0));
+        act(A_SOLO, a, 2);
+    } else {
+        a[2] = (uint8_t)(!(!!loops_muted(i) ^ (w && lp.wm >> i & 1)) | (w ? 2 : 0));
+        act(A_MUTE, a, 3);
+    }
 }
 /* the bar line came for the waits (the player's wait seen and over, or never seen: taken and over in one half, 3 halves
  * on from the request, a whole one past the one it was posted in), on every screen (lp_live_poll): into the store, as
@@ -1469,18 +1514,38 @@ static int waiting(int i) { return lp.wm >> i & 1 ? 1 : lp.ws >> i & 1 ? 2 : 0; 
 
 /* SOLO -> MUTE (CONTROL's GLO, HOME's SEQ): the solos become mutes, at once (every loop not soloed muted, no solo), as
  * heard; the waits dropped. No solo yet: only the solos waiting for the bar line called off */
-static int solos_mute(void)                         /* 1: the edit memory refused (its message; the solos kept) */
+static int solos_to_mutes(void)         /* SOLOS_TO_MUTES of LOOPS */
 {
     uint32_t s = loops_soloed_mask();
     if (!s) {
-        if (lp.ws) { lp.ws = 0; waits_tell(); ui_dirty(); }
-        return 0;
+        if (!lp.ws) return ACT_SKIP;
+        lp.ws = 0;
+        waits_tell();
+        ui_dirty();
+        return ACT_OK;
     }
-    if (set(loops_set_mutes(((1u << loops_n()) - 1u) & ~s, 0))) return 1;
+    if (set(loops_set_mutes(((1u << loops_n()) - 1u) & ~s, 0))) return ACT_FULL;
     waits_drop();
     player_lp_mutes(loops_muted_mask(), loops_soloed_mask());
     ui_dirty();
-    return 0;
+    return ACT_OK;
+}
+static int solos_mute(void)             /* 1: the edit memory refused (its message; the solos kept) */
+{
+    uint8_t a[1] = {AT_LOOPS};
+    return act(A_SOLOS_TO_MUTES, a, 1) == ACT_FULL;
+}
+static int all_on(int off)              /* LOOPS_ALL_ON / _OFF: the waits dropped */
+{
+    uint32_t m = off ? (1u << loops_n()) - 1u : 0;
+    if (!loops_n()) return ACT_NOTMET;
+    if (loops_muted_mask() == m && !loops_soloed_mask() && !(lp.wm | lp.ws)) return ACT_SKIP;
+    waits_drop();
+    int r = set(loops_set_mutes(m, 0)) ? ACT_FULL : ACT_OK;   /* (refused: its message, the player told what stays) */
+    player_lp_mutes(loops_muted_mask(), loops_soloed_mask());
+    ui_dirty();
+    if (!r) ui_toast_t(off ? TX("ALL LOOPS OFF") : TX("ALL LOOPS ON"));
+    return r;
 }
 /* CONTROL mode's keys: white keys the loops (a tap at once, held at the bar line), black keys by their print: OP1-OP5
  * QUANTIZE, PIT all on / all off, GLO MUTE / SOLO, MONO and POLY the keys' mode; OP6 and the blank key nothing */
@@ -1494,24 +1559,18 @@ static void control_key(int n, int down)
     }
     if (!down || bi < 0) return;
     if (bi <= 4) {
-        set(loops_set_quant(QKEY[bi]));
+        lp_prop(LPF_QUANT, QKEY[bi]);
         ui_toast(ui_txt_t(TX("QUANTIZE: #"), T(QUANTS[QKEY[bi]])));
     } else if (bi == 6) {                               /* PIT: all on, or all off when all are on (the waits dropped) */
         if (!loops_n()) return;                         /* (no loops: nothing to switch) */
-        int any = (loops_muted_mask() | loops_soloed_mask()) != 0, off = loops_n() && !any;
-        waits_drop();
-        int no = (off || any) && set(loops_set_mutes(off ? (1u << loops_n()) - 1u : 0, 0));   /* (nothing to change: no
-                                                         * edit; refused: its message, the player told what stays) */
-        player_lp_mutes(loops_muted_mask(), loops_soloed_mask());
-        ui_dirty();
-        if (!no) ui_toast_t(off ? TX("ALL LOOPS OFF") : TX("ALL LOOPS ON"));
+        int any = (loops_muted_mask() | loops_soloed_mask()) != 0;
+        act(any ? A_LOOPS_ALL_ON : A_LOOPS_ALL_OFF, 0, 0);
     } else if (bi == 7) {
         if (lp.solo && solos_mute()) return;            /* (refused: still SOLO, as heard) */
         lp.solo = !lp.solo;
         ui_toast(lp.solo ? T("SEQ: SOLO") : T("SEQ: MUTE"));
     } else if (bi == 8 || bi == 9) {                    /* (the keys' mode: how they play, how REC keeps the stage) */
-        set(loops_set_keys_mono(bi == 8));
-        stage_tell();
+        lp_prop(LPF_KEYS_MONO, bi == 8);
         ui_toast(bi == 8 ? T("KEYS: MONO") : T("KEYS: POLY"));
     }
 }
@@ -1574,9 +1633,10 @@ static int key(int n, int down)
 {
     player_state_t st;
     lp_live_poll();
+    uint8_t a[4] = {(uint8_t)ui_midi(n), (uint8_t)ui_key_vol(n), (uint8_t)n, lp.kept};   /* (STAGE_NOTE_ON's, LOOPS_NOTE_ON's) */
     if (!down) {
-        if (lp.key[n]) { stage_tick(); stage_key_up(n); if (lp.ins && !keys_writing()) ins_done(); }
-        else if (!off_key_up(n)) control_key(n, 0);
+        if (lp.key[n]) act(A_STAGE_NOTE_OFF, a + 2, 1);
+        else if (act(A_LOOPS_NOTE_OFF, a + 2, 1) == ACT_SKIP) control_key(n, 0);
         return 1;
     }
     lp.idone &= ~(1u << n);                             /* (pressed again: no longer the insert's) */
@@ -1585,19 +1645,27 @@ static int key(int n, int down)
     int m = ui_midi(n);
     if (m < 12 || m > 127) return 1;
     if (ui_held(B_LFO)) ui_consume(B_LFO);              /* (used: its release switches nothing) */
-    if (ins_ok()) { sync(); return !ins_key(n, m); }     /* (stopped, the stage on: the insert at the play position,
-                                                         * heard as the keys play freely; a key not written, not heard) */
+    if (ins_ok()) return act(A_STAGE_NOTE_ON, a, 4) != ACT_SKIP;   /* (stopped, the stage on: the insert at the play
+                                                         * position, heard as the keys play freely; a key not written,
+                                                         * not heard) */
     if (lp.song == SG_ARMED && !song_start()) return 1;
     sync();
     state(&st);
     /* (the key's light: from its press, then by its note through its lane, as a key played freely) */
     if (lp.song == SG_ON && (st.lp_rest || !(st.what == PL_LOOPS && st.playing))) { ui_key_lit(n); off_key_down(n, m); return 1; }
                                                         /* (a song keeping them silent, or just begun on a replay of its own) */
-    if (lp.off && (lp_playing_here() || lp.run == 2) && !counting()) { ui_key_lit(n); off_key_down(n, m); return 1; }   /* (just
+    if (lp.off && (lp_playing_here() || lp.run == 2) && !counting()) { ui_key_lit(n); act(A_LOOPS_NOTE_ON, a, 3); return 1; }   /* (just
                                                          * started here too, not yet heard: as the stage's keys) */
-    if (lp.arm == ARM_WAIT && !counting() && !lp_playing_here()) { start_play(); ui_key_lit(n); stage_key_down(n, m); return 1; }
+    if (lp.arm == ARM_WAIT && !counting() && !lp_playing_here()) {   /* (the first key: PLAY from the play position, its note
+                                                         * the stage's first) */
+        uint8_t pa[4] = {AT_LOOPS, lp.kept, 0, 0};
+        act(A_PLAY, pa, 4);
+        ui_key_lit(n);
+        act(A_STAGE_NOTE_ON, a, 4);
+        return 1;
+    }
     /* (playing; or started here and not yet heard: the keys of a chord whose first key started them land with it) */
-    if ((lp_playing_here() || lp.run == 2) && !counting()) { ui_key_lit(n); stage_key_down(n, m); return 1; }
+    if ((lp_playing_here() || lp.run == 2) && !counting()) { ui_key_lit(n); act(A_STAGE_NOTE_ON, a, 4); return 1; }
     return 0;
 }
 /* the instrument the keys play and the footer names: the pattern recorder's */
@@ -1607,7 +1675,7 @@ static uint16_t keys_inst(void) { return lp_rec_on() ? lp_rec_inst() : 0xFFFFu; 
 void lp_tempo_turn(int s, int coarse)
 {
     char w[24];
-    set(loops_set_tempo(loops_tempo() + (s > 0 ? 1 : -1) * (coarse ? 10 : 1)));
+    lp_prop(LPF_TEMPO, loops_tempo() + (s > 0 ? 1 : -1) * (coarse ? 10 : 1));
     ui_fmt(w, sizeof w, "%s (%d BPM)", ui_hex2(loops_tempo()), loops_bpm());
     ui_show_knob_t(TX("TEMPO"), w);
 }
@@ -1634,8 +1702,7 @@ static void knob_job(int k, int s, int coarse)
     if (job == LJ_TEMPO) { lp_tempo_turn(s, coarse); return; }
     if (job == LJ_VIEW) { view_turn(s, 0); return; }
     int v = ui_clamp(loops_mix(i)[job] + s * (coarse ? 16 : 1), 0, job == RM_PAN ? 255 : 127);
-    set(loops_set_mix(i, job, v));
-    stage_tell();                                       /* (the keys played freely: through it from the next block) */
+    act_field(REC_LOOPS, 0, i < loops_n() ? i : AF_LOOP_NEW, job, v);   /* (lp_mixed: the keys through it from the next block) */
     char w[24];
     mix_words(w, job, v);
     ui_show_knob_t(JOBS[job], w);
@@ -1653,24 +1720,34 @@ static int lfo_tools(void)
 static void erase_turn(int s, int coarse)
 {
     char bb[12];
-    int n = loops_rows(), steps = 1, dir = s > 0 ? 1 : -1;
+    int n = loops_rows();
+    uint8_t a[2] = {lp.ez_in ? lp.kept : 0xFF, (uint8_t)((lp.kept + (s > 0 ? 1 : -1) + n) % n)};
     (void)coarse;
-    own_clear();                                        /* (stopped: no pass, none of its cells the keys' own) */
-    for (int i = 0; i < steps; i++) {
-        if (lp.ez_in) {
-            st_ed_t ed;
-            memset(&ed, 0, sizeof ed);
-            if (notes_out(&ed, sf_row(0, lp.kept))) {   /* (the stage's own row there: over a cut loop its window's) */
-                int r = st_write(&ed);
-                if (r) { refusal(r); return; }
-            }
-        }
-        lp.kept = (uint8_t)((lp.kept + dir + n) % n);
-        lp.ez_in = 1;
-    }
+    if (act(A_STAGE_ERASE, a, 2) != ACT_OK) return;
+    lp.ez_in = 1;
     bar_beat(bb, lp.kept);
     ui_show_knob_t(TX("ERASING"), bb);
+}
+/* STAGE_ERASE: the notes starting on row from lost, every lane, each whole (FF: none, the hold's first step), the play
+ * position on to row to; stopped, the stage on */
+static int erase_do(int from, int to)
+{
+    int n = loops_rows();
+    if (lp.adj || lp_rec_on() || lp.off || lp.song != SG_NONE || lp_playing_here() || lp.run == 2 || counting() || to >= n ||
+        (from != 0xFF && from >= n))
+        return ACT_NOTMET;
+    own_clear();                                        /* (stopped: no pass, none of its cells the keys' own) */
+    if (from != 0xFF) {
+        st_ed_t ed;
+        memset(&ed, 0, sizeof ed);
+        if (notes_out(&ed, sf_row(0, from))) {          /* (the stage's own row there: over a cut loop its window's) */
+            int r = st_write(&ed);
+            if (r) { refusal(r); return ACT_FULL; }
+        }
+    }
+    lp.kept = (uint8_t)to;
     ui_dirty();
+    return ACT_OK;
 }
 /* the stage's stream as it stands, summed (FNV-1a; 0 bytes: the sum of none) */
 static uint32_t stage_sum(void)
@@ -1742,6 +1819,11 @@ static void ins_done(void)
  * stop writing; a loop landing in its rest falls silent; OVERWRITE goes on from where they land); stopped, where PLAY
  * starts (an insert's keys held stop writing, their notes ending as they stand); LFO held, stopped: the eraser
  * (erase_turn, the same). LFO held at all: used, its release switches nothing */
+static void shift_to(int i, int v)      /* LOOP_SHIFT: taken round the length */
+{
+    int n = loops_rows();
+    act_field(REC_LOOPS, 0, i, AF_LOOP_SHIFT, (v % n + n) % n);
+}
 static void alg_turn(int s, int coarse)
 {
     char b[24], bb[12];
@@ -1754,15 +1836,16 @@ static void alg_turn(int s, int coarse)
                                                          * nothing */
         int i = loops_sel();
         if (!on_loop()) { ui_refuse(B_SEL); return; }
-        set(loops_set_shift(i, loops_shift(i) + (s > 0 ? 1 : -1)));
+        shift_to(i, loops_shift(i) + (s > 0 ? 1 : -1));
         shift_text(bb, loops_shift(i));
         ui_show_knob_t(TX("SHIFT"), bb);
         return;
     }
     if (lp_playing_here()) {
-        stage_tick();
-        stop_writing();
-        player_lp_jump(d);
+        player_state_t st;
+        state(&st);
+        uint8_t a[2] = {AT_LOOPS, (uint8_t)(((st.row + 1 + d) % n + n) % n)};   /* (JUMP: the row it lands on) */
+        act(A_JUMP, a, 2);
         ui_fmt(b, sizeof b, "%s%d%s", d > 0 ? "+" : "", d, d == 1 || d == -1 ? T(" ROW") : T(" ROWS"));
         ui_show_knob_t(TX("JUMP"), b);
         return;
@@ -1780,8 +1863,9 @@ static void take_its(int from)
     char ref[8], nm[16], b[40];
     int i = loops_sel();
     if (!on_loop()) { ui_refuse(from); return; }
-    ui_set_inst(loops_inst(i));
-    if (loops_keys_mono() != loops_mono(i)) set(loops_set_keys_mono(loops_mono(i)));
+    uint8_t a[2] = {(uint8_t)(loops_inst(i) >> 8), (uint8_t)loops_inst(i)};
+    act(A_INSTRUMENT_PICK, a, 2);
+    lp_prop(LPF_KEYS_MONO, loops_mono(i));
     stage_tell();
     ui_ref_text(ref, loops_inst(i));
     inst_name(loops_inst(i), nm);
@@ -1797,15 +1881,22 @@ static void move_waits(int i, int to)
     lp.ws = (uint16_t)loops_mask_move(lp.ws, i, to);
     if (lp.wsent) waits_tell();
 }
-static int move_to(int to)
+static int move_do(int i, int to)       /* LOOP_MOVE: the selection with it */
 {
-    int i = loops_sel();
-    if (edited(loops_move(i, to), ui_edit_used(), 0)) return 0;
+    if (i >= loops_n() || to >= loops_n()) return ACT_NOTMET;
+    if (i == to) return ACT_SKIP;
+    int r = lres(loops_move(i, to), ui_edit_used(), 0);
+    if (r) return r;
     move_waits(i, to);
     loops_set_sel(to);
     stage_tell();
     ui_dirty();
-    return 1;
+    return ACT_OK;
+}
+static int move_to(int to)
+{
+    uint8_t a[2] = {(uint8_t)loops_sel(), (uint8_t)to};
+    return act(A_LOOP_MOVE, a, 2) == ACT_OK;
 }
 static void move_step(int s)
 {
@@ -1824,11 +1915,8 @@ static void knob(int e, int s, int coarse)
     if (e == K_SELECT) {                                /* (clockwise down; the view scrolls past 4; the stage stays,
                                                          * the loop left heard again) */
         int to = ui_clamp(loops_sel() + (s > 0 ? 1 : -1), 0, top_sel());
-        if (to == loops_sel()) return;
-        stop_writing();
-        loops_set_sel(to);
-        stage_tell();
-        ui_dirty();
+        uint8_t a[1] = {(uint8_t)(to < loops_n() ? to : 0xFF)};
+        if (to != loops_sel()) act(A_LOOP_SELECT, a, 1);
         return;
     }
     if (e == K_ALG) { alg_turn(s, coarse); return; }
@@ -1841,7 +1929,7 @@ static void knob(int e, int s, int coarse)
 static void adj_shift(int d)
 {
     int i = loops_sel();
-    if (on_loop()) set(loops_set_shift(i, loops_shift(i) + d));
+    if (on_loop()) shift_to(i, loops_shift(i) + d);
 }
 /* (ADJUST and MOVE share the overlay: lp.adj 1 or 2) */
 static void adj_knob(ui_overlay_t *o, int e, int s, int coarse)
@@ -1870,7 +1958,7 @@ static void adj_cancel(ui_overlay_t *o)
 {
     if (o) ui_close(o);
     if (lp.adj == 2) { if (on_loop() && loops_sel() != lp.adj_was && lp.adj_was < loops_n()) move_to(lp.adj_was); }
-    else if (on_loop() && loops_shift(loops_sel()) != lp.adj_was) set(loops_set_shift(loops_sel(), lp.adj_was));
+    else if (on_loop() && loops_shift(loops_sel()) != lp.adj_was) shift_to(loops_sel(), lp.adj_was);
     lp.adj = 0;
     ui_toast_t(TX("CANCELLED"));
 }
@@ -1902,9 +1990,9 @@ static const txt_t COUNTS[3] = {TX("OFF"), TX("1 BAR"), TX("2 BARS")};
 static char pv[28];
 static int step1(int v, int d, int n) { return ui_clamp(v + (d > 0 ? 1 : -1), 0, n - 1); }
 static const char *p_tempo(void) { ui_fmt(pv, sizeof pv, "%s (%d BPM)", ui_hex2(loops_tempo()), loops_bpm()); return pv; }
-static void p_tempo_ch(int d, int c) { set(loops_set_tempo(loops_tempo() + (d > 0 ? 1 : -1) * (c ? 10 : 1))); }
+static void p_tempo_ch(int d, int c) { lp_prop(LPF_TEMPO, loops_tempo() + (d > 0 ? 1 : -1) * (c ? 10 : 1)); }
 static const char *p_swing(void) { ui_fmt(pv, sizeof pv, "%d %%", loops_swing()); return pv; }
-static void p_swing_ch(int d, int c) { (void)c; set(loops_set_swing(loops_swing() + (d > 0 ? 1 : -1))); }
+static void p_swing_ch(int d, int c) { (void)c; lp_prop(LPF_SWING, loops_swing() + (d > 0 ? 1 : -1)); }
 /* LENGTH: a bar more or less, with loops or none; longer at once, silence added at the end; shorter only planned while
  * GLO is open (lp.plan, shown yellow), cut as GLO closes (tick), asking first when a note heard would go */
 static const char *p_length(void)
@@ -1916,21 +2004,22 @@ static const char *p_length(void)
     return pv;
 }
 static int p_length_col(int on) { return lp.plan ? C_YELLOW : on ? C_WHITE : C_LGREY; }
-static void length_set(int n)           /* the length n rows (loops.c: the loops written out as heard first) */
+static int length_set(int n)            /* the length n rows (loops.c: the loops written out as heard first) */
 {
     stage_tick();
     stop_writing();
-    edited(loops_set_rows(n), ui_edit_used(), 1);
+    int r = lres(loops_set_rows(n), ui_edit_used(), 1);
     fit();
+    return r;
 }
 static int len_to;
-static void len_answer(int a) { if (a == 1) length_set(len_to); }
+static void len_answer(int a) { if (a == 1) lp_prop(LPF_LENGTH, len_to); }
 static void length_apply(void)          /* GLO closed: the planned shorter length cut, asking once when notes would go */
 {
     int n = lp.plan;
     lp.plan = 0;
     if (!n || n >= loops_rows()) return;
-    if (!loops_cut_drops(n)) { length_set(n); return; }
+    if (!loops_cut_drops(n)) { lp_prop(LPF_LENGTH, n); return; }
     len_to = n;
     const char *l0 = ui_txt_t(TX("CUT TO #?"), bars_text(n / loops_bar_rows()));   /* (the question copies its lines) */
     const char *l[2] = {l0, T("NOTES IN THE BARS CUT GO")};
@@ -1943,7 +2032,7 @@ static void p_length_ch(int d, int c)
     if (n == from) return;
     if (n < loops_rows()) { lp.plan = (uint8_t)n; return; }   /* (shorter: planned, nothing cut yet) */
     lp.plan = 0;
-    if (n > loops_rows()) length_set(n);
+    if (n > loops_rows()) lp_prop(LPF_LENGTH, n);
 }
 static int grid_fixed(void) { return loops_n() || stage_has(); }
 static const char *p_grid(void) { return T(GRIDS[loops_grid()]); }
@@ -1953,21 +2042,16 @@ static void p_grid_ch(int d, int c)     /* GRID: only with no loops and the stag
     (void)c;
     if (loops_n()) { ui_toast_t(TX("GRID: ONLY WITH NO LOOPS")); return; }
     if (stage_has()) { ui_toast_t(TX("GRID: ONLY WITH THE STAGE EMPTY")); return; }
-    int g = step1(loops_grid(), d, 3);
-    if (g == loops_grid()) return;
-    stop_writing();
-    lp.plan = 0;                                        /* (a planned LENGTH dropped: the rows change) */
-    edited(loops_set_grid(g), ui_edit_used(), 1);
-    fit();
+    lp_prop(LPF_GRID, step1(loops_grid(), d, 3));
 }
 static int qpos(void) { for (int i = 0; i < 5; i++) if (QKEY[i] == loops_quant()) return i; return 3; }
 static const char *p_quant(void) { return T(QUANTS[loops_quant()]); }
-static void p_quant_ch(int d, int c) { (void)c; set(loops_set_quant(QKEY[step1(qpos(), d, 5)])); }
+static void p_quant_ch(int d, int c) { (void)c; lp_prop(LPF_QUANT, QKEY[step1(qpos(), d, 5)]); }
 static const char *p_legato(void) { return T(LEGATOS[loops_legato()]); }
 static int lgpos(void) { for (int i = 0; i < 3; i++) if (LGKEY[i] == loops_legato()) return i; return 0; }
-static void p_legato_ch(int d, int c) { (void)c; set(loops_set_legato(LGKEY[step1(lgpos(), d, 3)])); }
+static void p_legato_ch(int d, int c) { (void)c; lp_prop(LPF_LEGATO, LGKEY[step1(lgpos(), d, 3)]); }
 static const char *p_count(void) { return T(COUNTS[loops_countin()]); }
-static void p_count_ch(int d, int c) { (void)c; set(loops_set_countin(step1(loops_countin(), d, 3))); }
+static void p_count_ch(int d, int c) { (void)c; lp_prop(LPF_COUNTIN, step1(loops_countin(), d, 3)); }
 static const char *p_view(void) { ui_fmt(pv, sizeof pv, "%s %s", bars_text(loops_view()), T("A SCREEN")); return pv; }
 static void p_view_ch(int d, int c) { (void)c; view_turn(d, 1); }
 static const char *p_job(int k) { return T(JOBS[loops_job(k)]); }
@@ -1985,8 +2069,8 @@ static void p_k4_ch(int d, int c) { (void)c; p_job_ch(3, d); }
 static const char *p_ndef(int k) { mix_words(pv, k, loops_new_def()[k]); return pv; }
 static void p_ndef_ch(int k, int d, int c)
 {
-    set(loops_set_new_def(k, ui_clamp(loops_new_def()[k] + (d > 0 ? 1 : -1) * (c ? 16 : 1), 0, 127)));
-    stage_tell();                                       /* (NEW's value with it: the keys on + NEW LOOP hear it) */
+    lp_prop(LPF_NEW + k, ui_clamp(loops_new_def()[k] + (d > 0 ? 1 : -1) * (c ? 16 : 1), 0, 127));   /* (NEW's value with it:
+                                                         * the keys on + NEW LOOP hear it) */
 }
 static const char *p_nlevel(void) { return p_ndef(RM_LEVEL); }
 static const char *p_nchorus(void) { return p_ndef(RM_CHORUS); }
@@ -2069,33 +2153,44 @@ enum { M_TAKE = 1, M_APPLY, M_ADJUST, M_QUANT, M_DELETE, M_DOUBLE, M_SONG, M_SON
  * to remove or during a count-in, the button that asked blinks. The keys down stop writing first (the stage's rows go
  * with the selected loop's cut) */
 static int play_row(const player_state_t *st);
-static void cut_go(int at, int b)
+static int cut_do(int i, int at)        /* LOOP_CUT (at), LOOP_UNCUT (at -1) */
 {
     char nm[8], bb[12];
-    int i = loops_sel();
-    if (!on_loop() || lp_busy(b)) { if (!on_loop()) ui_refuse(b); return; }
+    if (i >= loops_n() || counting()) return ACT_NOTMET;
+    if (at < 0 && !loops_cut(i)) return ACT_SKIP;
     stage_tick();
     stop_writing();
-    int r = loops_set_cut(i, at);
-    if (r == LP_NO) { ui_refuse(b); return; }
-    if (edited(r, ui_edit_used(), 0)) return;
+    int r = lres(loops_set_cut(i, at), ui_edit_used(), 0);
+    if (r) return r;
     stage_tell();
     lp_loop_name(nm, i);
     bar_beat(bb, at);
     ui_toast(at < 0 ? ui_txt_t(TX("#: CUT REMOVED"), nm) : ui_txt_v(ui_txt_t(TX("#: CUT AT #"), nm), bb));
+    return ACT_OK;
+}
+static void cut_go(int at, int b)
+{
+    uint8_t a[2] = {(uint8_t)loops_sel(), (uint8_t)at};
+    if (!on_loop() || lp_busy(b)) { if (!on_loop()) ui_refuse(b); return; }
+    int r = act(at < 0 ? A_LOOP_UNCUT : A_LOOP_CUT, a, at < 0 ? 1 : 2);
+    if (r == ACT_NOTMET || r == ACT_SKIP) ui_refuse(b); /* (no cut to remove: b blinks) */
 }
 static int here_row(void) { player_state_t st; state(&st); return play_row(&st); }
 static void rec_open(int b1, int b2);
 static int none(void) { if (loops_n()) return 0; ui_toast_t(TX("NO LOOPS YET")); return 1; }
-static void clear_answer(int a)
+static int clear_do(void)               /* LOOPS_CLEAR */
 {
-    if (a != 1 || edited(loops_clear(), ui_edit_used(), 0)) return;
+    if (!loops_n() || counting()) return ACT_NOTMET;
+    int r = lres(loops_clear(), ui_edit_used(), 0);
+    if (r) return r;
     waits_drop();
     clear_stage();                                      /* (the stage emptied too; the length stays) */
     loops_set_sel(0);
     stage_tell();
     ui_toast_t(TX("LOOPS CLEARED"));
+    return ACT_OK;
 }
+static void clear_answer(int a) { if (a == 1) act(A_LOOPS_CLEAR, 0, 0); }
 static void revert_go(void)             /* LOOPS as saved (the flash's plays again, from the next row); the stage kept */
 {
     stop_writing();
@@ -2108,23 +2203,25 @@ static void revert_go(void)             /* LOOPS as saved (the flash's plays aga
 }
 /* SAVE TO PATTERN (specs/ui/screens/loops.md#storing-in-a-pattern-and-loading-one): the pattern list, NEW first and
  * picked (the first free number); a pattern not empty asks first */
-static void store_go(void)
+static int store_go(void)               /* LOOPS_TO_PATTERN lp.pat */
 {
     const char *b;                                      /* (the toast copies its text) */
     uint32_t was = ui_edit_used();
-    int left;
-    if (ui_edit_loops(loops_store(lp.pat, &left), was)) return;
+    int left, r = loops_store(lp.pat, &left);
+    if (ui_edit_loops(r, was)) return r == LP_FULL ? ACT_FULL : ACT_NOTMET;
     if (!left) b = ui_txt_h(TX("LOOPS STORED IN PATTERN #"), lp.pat);
     else if (left == 1) b = ui_txt_h(TX("PATTERN #: 1 NOTE LEFT OUT"), lp.pat);
     else b = ui_txt_v(ui_txt_h(TX("PATTERN #: # NOTES LEFT OUT"), lp.pat), ui_dec(left));
     ui_toast(b);
+    return ACT_OK;
 }
-static void store_answer(int a) { if (a == 1) store_go(); }
+static void store_act(int fresh) { uint8_t a[2] = {lp.pat, (uint8_t)fresh}; act(A_LOOPS_TO_PATTERN, a, 2); }
+static void store_answer(int a) { if (a == 1) store_act(0); }
 static void store_pick(int n)
 {
     if (n == ED_PICK_NEW && (n = rec_free_pattern()) < 0) { ui_toast_t(TX("ALL 240 PATTERNS USED")); return; }
     lp.pat = (uint8_t)n;
-    if (!ed_pattern_holds((uint8_t)n)) { store_go(); return; }
+    if (!ed_pattern_holds((uint8_t)n)) { store_act(1); return; }
     const char *l[2] = {ui_txt_h(TX("PATTERN # IS NOT EMPTY"), n), T("REPLACE IT WITH THE LOOPS?")};   /* (the question
                                                          * copies its lines) */
     ui_ask_t(l, 2, TX("YES"), TX("NO"), store_answer);
@@ -2174,21 +2271,22 @@ static int load_do(int set, const lp_timing_t *tm, lp_loaded_t *res, int go)
 {
     return set ? loops_set_load(lp.pat, go) : loops_load(lp.pat, tm, res, go);
 }
-static void load_go(void)
+static int load_go(const lp_timing_t *tmp)   /* LOOPS_FROM_PATTERN lp.pat at timing tmp; SET_LOAD lp.pat (tmp 0) */
 {
     lp_timing_t tm;
     lp_loaded_t res;
     player_state_t st;
     uint32_t was = ui_edit_used();
-    int set = ls.set;
-    if (!set) load_timing(lp.pat, &tm);
-    if (ui_edit_loops(load_do(set, &tm, &res, 0), was)) return;
+    int set = !tmp, r;
+    if (tmp) tm = *tmp;
+    if (counting()) return ACT_NOTMET;
+    if (ui_edit_loops(r = load_do(set, &tm, &res, 0), was)) return r == LP_FULL ? ACT_FULL : ACT_NOTMET;
     stop_writing();
     state(&st);
     if (lp.song == SG_ON) { player_lp_rest(1); player_lp_rest(2); }
     else if (st.what == PL_LOOPS && !st.lcue) player_stop();
     lp.kept = 0;
-    if (ui_edit_loops(load_do(set, &tm, &res, 1), was)) return;
+    if (ui_edit_loops(r = load_do(set, &tm, &res, 1), was)) return r == LP_FULL ? ACT_FULL : ACT_NOTMET;
     waits_drop();
     if (!set) loops_set_sel(0);
     loops_changed(1);
@@ -2204,13 +2302,22 @@ static void load_go(void)
     else if (res.loops == 1) t = TX("PATTERN # IN LOOPS: 1 LOOP");
     else { t = TX("PATTERN # IN LOOPS: # LOOPS"); k = res.loops; }
     ui_toast(ui_txt_v(ui_txt_h(t, lp.pat), ui_dec(k)));   /* (the toast copies its text) */
+    return ACT_OK;
 }
-static void load_answer(int a) { if (a == 1) load_go(); }
+static void load_act(void)
+{
+    lp_timing_t tm;
+    if (ls.set) { act(A_SET_LOAD, &lp.pat, 1); return; }
+    load_timing(lp.pat, &tm);
+    uint8_t a[6] = {lp.pat, (uint8_t)tm.tempo, (uint8_t)(tm.tempo >> 8), tm.ticks, tm.rpb, tm.swing};
+    act(A_LOOPS_FROM_PATTERN, a, 6);
+}
+static void load_answer(int a) { if (a == 1) load_act(); }
 static void load_pick_as(int n, int set) /* (over loops: the question first) */
 {
     lp.pat = (uint8_t)n;
     ls.set = (uint8_t)set;
-    if (!loops_n()) { load_go(); return; }
+    if (!loops_n()) { load_act(); return; }
     const char *l[2] = {T("REPLACE THE LOOPS"), ui_txt_h(set ? TX("WITH SET #?") : TX("WITH PATTERN #?"), n)};   /* (the
                                                          * question copies its lines) */
     ui_ask_t(l, 2, TX("YES"), TX("NO"), load_answer);
@@ -2275,7 +2382,7 @@ static int too_big(int r, int b)        /* a set's STORE or rename refused for i
     if (r == LP_BIG) ui_refuse_t(b, TX("THE LOOPS ARE TOO BIG FOR A SET"));
     return r == LP_BIG;
 }
-static void set_store_go(void)
+static int set_store_go(void)           /* SET_STORE lp.pat */
 {
     uint8_t nm[12];
     uint32_t was = ui_edit_used();
@@ -2283,41 +2390,53 @@ static void set_store_go(void)
     if (fresh) { memset(nm, 0, sizeof nm); ui_put_name6(nm, 0, 16, ui_txt_h(TX("LOOPS #"), lp.pat)); }   /* (a new set:
                                                          * `LOOPS 03`; one replaced keeps its name) */
     r = loops_set_store(lp.pat, fresh ? nm : 0);
-    if (too_big(r, B_SEL)) return;
-    if (ui_edit_loops(r, was)) return;
+    if (too_big(r, B_SEL)) return ACT_NOTMET;
+    if (ui_edit_loops(r, was)) return r == LP_FULL ? ACT_FULL : ACT_NOTMET;
     ui_toast(ui_txt_h(TX("LOOPS STORED AS SET #"), lp.pat));   /* (the toast copies its text) */
+    return ACT_OK;
 }
-static void set_store_answer(int a) { if (a == 1) set_store_go(); }
+static void set_store_act(int fresh) { uint8_t a[2] = {lp.pat, (uint8_t)fresh}; act(A_SET_STORE, a, 2); }
+static void set_store_answer(int a) { if (a == 1) set_store_act(0); }
 static void set_store_pick(int n)
 {
     if (n == -1 && (n = loops_set_free()) < 0) { ui_refuse_t(B_SEL, TX("ALL 240 SETS USED")); return; }
     if (n < 0) return;
     lp.pat = (uint8_t)n;
-    if (!set_there(n)) { set_store_go(); return; }
+    if (!set_there(n)) { set_store_act(1); return; }
     const char *l[2] = {ui_txt_h(TX("SET # HOLDS LOOPS"), n), T("REPLACE IT WITH THESE?")};   /* (the question copies its
                                                          * lines) */
     ui_ask_t(l, 2, TX("YES"), TX("NO"), set_store_answer);
 }
+static int rename_do(int n, const uint8_t *nm)   /* SET_RENAME: its name packed (12 B) */
+{
+    uint32_t was = ui_edit_used();
+    if (!set_there(n)) return ACT_NOTMET;
+    int r = loops_set_rename((uint8_t)n, nm);
+    if (too_big(r, B_EDIT)) return ACT_NOTMET;          /* (too big: a set made elsewhere in 17 parts, kept as it is) */
+    return ui_edit_loops(r, was) ? (r == LP_FULL ? ACT_FULL : ACT_NOTMET) : ACT_OK;
+}
 static void set_renamed(const char *name)
 {
-    uint8_t nm[12];
-    uint32_t was = ui_edit_used();
+    uint8_t a[13];
     if (!name) return;
-    memset(nm, 0, sizeof nm);
-    ui_put_name6(nm, 0, 16, name[0] ? name : T("NO NAME"));
-    int r = loops_set_rename(lp.pat, nm);
-    if (!too_big(r, B_EDIT)) ui_edit_loops(r, was);    /* (too big: a set made elsewhere in 17 parts, kept as it
-                                                         * is) */
+    memset(a, 0, sizeof a);
+    a[0] = lp.pat;
+    ui_put_name6(a + 1, 0, 16, name[0] ? name : T("NO NAME"));
+    act(A_SET_RENAME, a, 13);
 }
-static void set_delete_answer(int a)
+static int set_delete_do(int n)         /* SET_DELETE */
 {
     uint32_t was = ui_edit_used();
-    if (a != 1 || ui_edit_loops(loops_set_delete(lp.pat), was)) return;
+    if (!set_there(n)) return ACT_NOTMET;
+    int r = loops_set_delete((uint8_t)n);
+    if (ui_edit_loops(r, was)) return r == LP_FULL ? ACT_FULL : ACT_NOTMET;
     int all = ls_all();
     ls.sel = (uint8_t)ui_clamp(ls.sel, 0, all > 0 ? all - 1 : 0);
-    ui_toast(ui_txt_h(TX("SET # DELETED"), lp.pat));
+    ui_toast(ui_txt_h(TX("SET # DELETED"), n));
     if (!all && ui_top() && ui_top()->draw == ls_draw) ui_close(0);   /* (LOAD's list with no set left: closed) */
+    return ACT_OK;
 }
+static void set_delete_answer(int a) { if (a == 1) act(A_SET_DELETE, &lp.pat, 1); }
 static int ls_tap(ui_overlay_t *o, int b)
 {
     int n = ls_at(ls.sel);
@@ -2351,14 +2470,20 @@ static void sets_open(int store)
 }
 /* QUANTIZE (a loop's notes once kept): its list, then the loop's notes to the nearest line of that size */
 static const uint8_t QLIST[4] = {LQ_2_ROWS, LQ_3_ROWS, LQ_4_ROWS, LQ_ROW};
-static void quant_pick(int id)
+static int quant_do(int i, int q)       /* LOOP_QUANTIZE */
 {
     char nm[8];
-    int i = loops_sel();
-    if (!on_loop() || id < 1 || id > 4) return;
-    if (edited(loops_quantize(i, QLIST[id - 1]), ui_edit_used(), 0)) return;
+    if (i >= loops_n() || q > LQ_4_ROWS) return ACT_NOTMET;
+    int r = lres(loops_quantize(i, q), ui_edit_used(), 0);
+    if (r) return r;
     lp_loop_name(nm, i);
-    ui_toast(ui_txt_v(ui_txt_t(TX("# QUANTIZED: #"), nm), T(QUANTS[QLIST[id - 1]])));
+    ui_toast(ui_txt_v(ui_txt_t(TX("# QUANTIZED: #"), nm), T(QUANTS[q])));
+    return ACT_OK;
+}
+static void quant_pick(int id)
+{
+    uint8_t a[2] = {(uint8_t)loops_sel(), id >= 1 && id <= 4 ? QLIST[id - 1] : 0};
+    if (on_loop() && id >= 1 && id <= 4) act(A_LOOP_QUANTIZE, a, 2);
 }
 static void quant_menu(void)
 {
@@ -2369,13 +2494,13 @@ static void quant_menu(void)
 }
 /* DELETE LOOP: at once (REVERT the way back); the loops after it move up with their mixes and waiting mutes, the selection
  * on the one in its place; the length stays; the stage stays (the loop selected now silent when it holds notes) */
-static void delete_loop(void)
+static int delete_do(int i)             /* LOOP_DELETE */
 {
     char nm[8];
-    int i = loops_sel();
     uint32_t was = ui_edit_used(), w = lp.wm, s = lp.ws, lo = (1u << i) - 1u;
-    if (!on_loop() || lp_busy(B_SEL)) return;
-    if (edited(loops_peel(i), was, 0)) return;
+    if (i >= loops_n() || counting()) return ACT_NOTMET;
+    int r = lres(loops_peel(i), was, 0);
+    if (r) return r;
     lp.wm = (uint16_t)((w & lo) | (w >> 1 & ~lo));      /* (the waits of the loops after it move up with them) */
     lp.ws = (uint16_t)((s & lo) | (s >> 1 & ~lo));
     if (lp.wsent) waits_tell();
@@ -2383,14 +2508,20 @@ static void delete_loop(void)
     stage_tell();
     lp_loop_name(nm, i);
     ui_toast(ui_txt_t(TX("# DELETED"), nm));
+    return ACT_OK;
+}
+static void delete_loop(void)
+{
+    uint8_t a[1] = {(uint8_t)loops_sel()};
+    if (on_loop() && !lp_busy(B_SEL)) act(A_LOOP_DELETE, a, 1);
 }
 /* DOUBLE: the length x2, every loop playing twice what it played, the stage played twice; refused (nothing changed) when
  * the stage twice would pass its 3,800 B or the edit memory cannot hold it */
-static void double_go(void)
+static int double_do(void)              /* LOOPS_DOUBLE: the stage too big for twice skipped, as refused by hand */
 {
     uint32_t len, n = 0;
     int rows = loops_rows(), r;
-    if (none() || lp_busy(B_SEL)) return;
+    if (!loops_n() || counting()) return ACT_NOTMET;
     stage_tick();
     stop_writing();
     fit();
@@ -2398,37 +2529,244 @@ static void double_go(void)
     if (s) {
         n = loops_stage_double(s, len, rows, ui_scratch, STAGE_MOST);
         r = n ? store_stage_check(n) : STORE_ERR_BIG;
-        if (r) { ui_refuse(B_SEL); refusal(r); return; }
+        if (r) { ui_refuse(B_SEL); refusal(r); return ACT_SKIP; }
     }
     r = loops_double();
-    if (r == LP_NO) { ui_refuse(B_SEL); ui_toast(ui_txt_t(TX("DOUBLE: AT MOST #"), bars_text(loops_max_bars()))); return; }
-    if (edited(r, ui_edit_used(), 1)) return;
+    if (r == LP_NO) { ui_refuse(B_SEL); ui_toast(ui_txt_t(TX("DOUBLE: AT MOST #"), bars_text(loops_max_bars()))); return ACT_NOTMET; }
+    if ((r = lres(r, ui_edit_used(), 1)) != 0) return r;
     if (s) stage_put(ui_scratch, n);
     lp.st_rows = (uint8_t)loops_rows();
     ui_toast(ui_txt_t(TX("DOUBLED: #"), lp_len_text(loops_rows())));
+    return ACT_OK;
 }
-static void menu_pick(int id)
+static int apply_do(int i, int cart, int slot, int mono)   /* LOOP_INSTRUMENT: its instrument and MONO / POLY */
 {
     char nm[8], ref[8], in[16], b[40];
+    uint16_t ins = (uint16_t)(cart << 8 | slot);
+    if (i >= loops_n()) return ACT_NOTMET;
+    int r = loops_inst(i) == ins && !loops_mono(i) == !mono ? ACT_SKIP
+          : lres(loops_set_sound(i, (uint8_t)cart, (uint8_t)slot, mono), ui_edit_used(), 0);
+    if (r > ACT_SKIP) return r;                         /* (already so: told all the same, as by hand) */
+    lp_loop_name(nm, i);
+    ui_ref_text(ref, ins);
+    inst_name(ins, in);
+    ui_fmt(b, sizeof b, "%s: %s %s, %s", nm, ref, in, mono ? T("MONO") : T("POLY"));
+    ui_toast(b);
+    return r;
+}
+static int stage_power(int on)          /* STAGE_POWER */
+{
+    if (!lp.off == !!on) return ACT_SKIP;
+    stage_switch();
+    return ACT_OK;
+}
+static int stage_mode(int over)         /* STAGE_MODE: OVERDUB / OVERWRITE */
+{
+    if (lp.off) return ACT_NOTMET;
+    if (!lp.over == !over) return ACT_SKIP;
+    lp.over = (uint8_t)(over != 0);
+    ui_toast(lp.over ? T("OVERWRITE") : T("OVERDUB"));
+    stage_tick();
+    return ACT_OK;
+}
+static int play_act(int row, int mode)  /* PLAY of LOOPS from row: at once, or (mode 1) after the count-in, armed */
+{
+    if (lp_playing_here()) return ACT_SKIP;
+    if (mode && !lp.arm) return ACT_NOTMET;
+    lp.kept = (uint8_t)(row % loops_rows());
+    if (mode) count_then();
+    else start_play();
+    return ACT_OK;
+}
+static int stage_note_on(const uint8_t *p)   /* STAGE_NOTE_ON: note, velocity, its key, the row (stopped: the insert's) */
+{
+    int m = p[0], n = p[2], r = ACT_OK;
+    if (n > 26 || m < 12 || m > 127 || lp.control || lp.off) return ACT_NOTMET;
+    if (lp.key[n]) return ACT_SKIP;
+    vel_play = (int16_t)p[1];
+    if (!lp_playing_here() && lp.run != 2 && !counting()) lp.kept = (uint8_t)(p[3] % loops_rows());
+    sync();
+    if (ins_ok()) r = ins_key(n, m) ? ACT_SKIP : ACT_OK;
+    else if ((lp_playing_here() || lp.run == 2) && !counting()) stage_key_down(n, m);
+    else r = ACT_NOTMET;
+    vel_play = -1;
+    return r;
+}
+/* LOOPS' actions (act.h): what each made by hand, its needs checked first */
+int lp_act(int id, const uint8_t *p)
+{
+    player_state_t st;
+    state(&st);
+    switch (id) {
+    case A_PLAY:                        /* (target, row, mode, bit 1 of p[3]: a resume, as elsewhere) */
+        if (!(p[3] & 2)) return play_act(p[1], p[2]);
+        if (st.what != PL_LOOPS) return ACT_NOTMET;
+        if (st.playing) return ACT_SKIP;
+        player_continue();
+        return ACT_OK;
+    case A_PAUSE: case A_REWIND: case A_STOP_TO_START:
+        if (st.what != PL_LOOPS) return id == A_REWIND ? ACT_NOTMET : ACT_SKIP;
+        if (id == A_PAUSE && !st.playing) return ACT_SKIP;
+        stage_tick();
+        stop_writing();
+        if (id == A_PAUSE) { player_pause(); return ACT_OK; }
+        if (id == A_REWIND) player_to_start();
+        else player_stop();
+        lp.kept = 0;
+        return ACT_OK;
+    case A_JUMP: {                      /* (the row it lands on) */
+        int n = loops_rows();
+        if (!lp_playing_here()) return ACT_NOTMET;
+        stage_tick();
+        stop_writing();
+        int d = ((p[1] - st.row - 1) % n + n) % n;
+        if (d > n / 2) d -= n;                          /* (the nearer way round: a jump back is no new pass) */
+        player_lp_jump(d);
+        return ACT_OK;
+    }
+    case A_ARM:
+        if (ui_screen_now() != &SCR_LOOPS || lp.off || lp_playing_here() || counting()) return ACT_NOTMET;
+        if (lp.arm) return ACT_SKIP;
+        lp.kept = (uint8_t)(p[0] % loops_rows());
+        lp.arm = ARM_WAIT;
+        ui_dirty();
+        return ACT_OK;
+    case A_DISARM:
+        if (!lp.arm || counting()) return ACT_SKIP;
+        lp.arm = ARM_NONE;
+        ui_toast_t(TX("CANCELLED"));
+        return ACT_OK;
+    case A_COUNT_IN_CANCEL:
+        if (!counting() && lp.song != SG_COUNT) return ACT_SKIP;
+        player_count_stop();
+        lp.arm = ARM_NONE;
+        song_cancel();
+        ui_toast_t(TX("CANCELLED"));
+        return ACT_OK;
+    case A_STAGE_REST:                  /* (CONTROL mode: the stage rests, its notes let go; back, it plays) */
+        if (!lp.control == !p[0]) return ACT_SKIP;
+        lp.control = (uint8_t)(p[0] != 0);
+        if (lp.control) stop_writing();
+        stage_tell();
+        ui_toast(lp.control ? T("KEYS: CONTROL") : T("KEYS: PLAY"));
+        return ACT_OK;
+    case A_STAGE_NOTE_ON: return stage_note_on(p);
+    case A_STAGE_NOTE_OFF:
+        if (p[0] > 26 || !lp.key[p[0]]) return ACT_SKIP;
+        stage_tick();
+        stage_key_up(p[0]);
+        if (lp.ins && !keys_writing()) ins_done();
+        return ACT_OK;
+    case A_LOOPS_NOTE_ON:               /* (heard through LOOPS' keys, written nowhere) */
+        if (p[2] > 26 || p[0] < 12 || p[0] > 127) return ACT_NOTMET;
+        vel_play = (int16_t)p[1];
+        off_key_down(p[2], p[0]);
+        vel_play = -1;
+        return ACT_OK;
+    case A_LOOPS_NOTE_OFF: return p[0] < 27 && off_key_up(p[0]) ? ACT_OK : ACT_SKIP;
+    case A_MUTE: return p[1] > 15 ? ACT_NOTMET : mute_set(p[1], p[2] & 1, p[2] >> 1 & 1);
+    case A_SOLO: return (p[1] & 0x3F) > 15 ? ACT_NOTMET : solo_set(p[1] & 15, !(p[1] & 0x40), p[1] >> 7);
+    case A_SOLOS_TO_MUTES: return solos_to_mutes();
+    case A_LOOP_SELECT: {
+        int to = p[0] == 0xFF ? loops_n() : p[0];
+        if (to > top_sel() || (p[0] != 0xFF && to >= loops_n())) return ACT_NOTMET;
+        if (to == loops_sel()) return ACT_SKIP;
+        stop_writing();
+        loops_set_sel(to);
+        stage_tell();
+        ui_dirty();
+        return ACT_OK;
+    }
+    case A_LOOPS_ALL_ON: case A_LOOPS_ALL_OFF: return all_on(id == A_LOOPS_ALL_OFF);
+    case A_LOOP_CUT: return cut_do(p[0], p[1]);
+    case A_LOOP_UNCUT: return cut_do(p[0], -1);
+    case A_LOOP_QUANTIZE: return quant_do(p[0], p[1]);
+    case A_LOOP_INSTRUMENT: return apply_do(p[0], p[1], p[2], p[3]);
+    case A_LOOP_MOVE: return move_do(p[0], p[1]);
+    case A_LOOP_DELETE: return delete_do(p[0]);
+    case A_LOOPS_DOUBLE: return double_do();
+    case A_LOOPS_CLEAR: return clear_do();
+    case A_STAGE_POWER: return stage_power(p[0]);
+    case A_STAGE_MODE: return stage_mode(p[0]);
+    case A_STAGE_CLEAR: return stage_clear_do();
+    case A_STAGE_ERASE: return erase_do(p[0], p[1]);
+    case A_STAGE_PATTERN:               /* (the keys' instrument as it is: no read, the store may be busy) */
+        return (p[0] << 8 | p[1]) == ui_cur.inst || ui_cart_slots(p[0]) ? lp_rec_put(p) : ACT_NOTMET;
+    case A_STAGE_TO_LOOP: return send_do(p[0], p[1]);
+    case A_STAGE_FROM_LOOP: return fill_do(p[0]);
+    case A_LOOPS_TO_PATTERN:            /* (NEW: the number free still) */
+        if (!loops_n() || (p[1] && ed_pattern_holds(p[0]))) return ACT_NOTMET;
+        lp.pat = p[0];
+        return store_go();
+    case A_LOOPS_FROM_PATTERN: {
+        lp_timing_t tm = {(uint16_t)(p[1] | p[2] << 8), p[3], p[4], p[5]};
+        lp.pat = p[0];
+        return load_go(&tm);
+    }
+    case A_SET_STORE:
+        if (p[1] && set_there(p[0])) return ACT_NOTMET;
+        lp.pat = p[0];
+        return set_store_go();
+    case A_SET_LOAD:
+        if (!set_there(p[0])) return ACT_NOTMET;
+        lp.pat = p[0];
+        return load_go(0);
+    case A_SET_RENAME: return rename_do(p[0], p + 1);
+    case A_SET_DELETE: return set_delete_do(p[0]);
+    default: return ACT_NOTMET;
+    }
+}
+/* FIELD_SET of LOOPS' properties and SHIFTs (act.h) */
+int lp_field(int item, int f, int32_t v)
+{
+    static int (*const GET[LPF_NEW])(void) = {loops_tempo, loops_swing, loops_rows, loops_grid, loops_quant, loops_legato,
+                                              loops_countin, loops_keys_mono};
+    static int (*const SET[LPF_NEW])(int) = {loops_set_tempo, loops_set_swing, 0, 0, loops_set_quant, loops_set_legato,
+                                             loops_set_countin, loops_set_keys_mono};
     uint32_t was = ui_edit_used();
+    int r;
+    if (item != AF_PROPS) {             /* a loop's SHIFT */
+        if (item >= loops_n() || f != AF_LOOP_SHIFT) return ACT_NOTMET;
+        return loops_shift(item) == v ? ACT_SKIP : lres(loops_set_shift(item, (int)v), was, 0);
+    }
+    if (f >= LPF_NEW) {                 /* a new loop's default (NEW's value with it: the keys on + NEW LOOP hear it) */
+        if (f >= LPF_NEW + RM_N) return ACT_NOTMET;
+        if (loops_new_def()[f - LPF_NEW] == v) return ACT_SKIP;
+        r = lres(loops_set_new_def(f - LPF_NEW, (int)v), was, 0);
+        stage_tell();
+        return r;
+    }
+    if (GET[f]() == v) return ACT_SKIP;
+    if (f == LPF_LENGTH) return v < 1 || v > loops_max_rows() ? ACT_NOTMET : length_set((int)v);
+    if (f == LPF_GRID) {                /* (no loops, the stage empty; a planned LENGTH dropped: the rows change) */
+        if (loops_n() || stage_has()) return ACT_NOTMET;
+        stop_writing();
+        lp.plan = 0;
+        r = lres(loops_set_grid((int)v), was, 1);
+        fit();
+        return r;
+    }
+    r = lres(SET[f]((int)v), was, 0);
+    if (f == LPF_KEYS_MONO) stage_tell();
+    return r;
+}
+void lp_mixed(void) { stage_tell(); }
+static void menu_pick(int id)
+{
     switch (id) {
     case M_TAKE: take_its(B_SEL); return;
-    case M_APPLY:                                       /* (the keys' MONO / POLY with it) */
-        if (!on_loop() || edited(loops_set_sound(loops_sel(), (uint8_t)(ui_cur.inst >> 8), (uint8_t)ui_cur.inst,
-                                                 loops_keys_mono()), was, 0)) return;
-        lp_loop_name(nm, loops_sel());
-        ui_ref_text(ref, ui_cur.inst);
-        inst_name(ui_cur.inst, in);
-        ui_fmt(b, sizeof b, "%s: %s %s, %s", nm, ref, in, loops_keys_mono() ? T("MONO") : T("POLY"));
-        ui_toast(b);
+    case M_APPLY: {                                     /* (the keys' MONO / POLY with it) */
+        uint8_t a[4] = {(uint8_t)loops_sel(), (uint8_t)(ui_cur.inst >> 8), (uint8_t)ui_cur.inst, (uint8_t)loops_keys_mono()};
+        if (on_loop()) act(A_LOOP_INSTRUMENT, a, 4);
         return;
+    }
     case M_ADJUST: if (!lp_busy(B_SEL)) adjust_open(0); return;
     case M_CUT: cut_go(here_row(), B_SEL); return;
     case M_UNCUT: cut_go(-1, B_SEL); return;
     case M_MOVE: if (!lp_busy(B_SEL)) adjust_open(1); return;
     case M_QUANT: if (!lp_busy(B_SEL) && on_loop()) quant_menu(); return;
     case M_DELETE: delete_loop(); return;
-    case M_DOUBLE: double_go(); return;
+    case M_DOUBLE: if (!none() && !lp_busy(B_SEL)) act(A_LOOPS_DOUBLE, 0, 0); return;
     case M_RECPAT: rec_open(B_SEL, -1); return;
     case M_SONG:
         if (none() || lp_busy(B_SEL)) return;
@@ -2532,7 +2870,8 @@ static void keys_into_stage(void)
         if (!ui_key_free(n) || m < 12 || m > 127)
             continue;
         ui_key_take(n);
-        if (!(lp.idone >> n & 1)) stage_key_down(n, m);
+        uint8_t a[4] = {(uint8_t)m, (uint8_t)ui_key_vol(n), (uint8_t)n, lp.kept};
+        if (!(lp.idone >> n & 1)) act(A_STAGE_NOTE_ON, a, 4);
     }
     lp.idone = 0;
 }
@@ -2541,23 +2880,12 @@ void lp_play(void)
     player_state_t st;
     lp_live_poll();
     state(&st);
-    if (st.count_beats) {
-        player_count_stop();                            /* (the start it held dropped with it) */
-        lp.arm = ARM_NONE;
-        song_cancel();
-        ui_toast_t(TX("CANCELLED"));
-        return;
-    }
+    if (st.count_beats) { act(A_COUNT_IN_CANCEL, 0, 0); return; }   /* (the start it held dropped with it) */
     if (lp.song == SG_ON) { player_lp_rest(st.lp_rest == 1 || st.lp_rest == 3 ? 0 : 1); return; }
     if (lp.song == SG_ARMED && !lp.splay && !(st.what == PL_LOOPS && st.playing)) { song_count(); return; }
-    if (st.what == PL_LOOPS && st.playing) {
-        stage_tick();
-        stop_writing();
-        player_stop();
-        lp.kept = 0;
-        return;
-    }
-    if (lp.arm) { count_then(); return; }
+    uint8_t a[4] = {AT_LOOPS, lp.kept, lp.arm ? 1 : 0, 0};   /* (PLAY: armed, after the count-in) */
+    if (st.what == PL_LOOPS && st.playing) { act(A_STOP_TO_START, a, 1); return; }
+    if (lp.arm) { act(A_PLAY, a, 4); return; }
     if (lp.ins) {                                       /* (an insert's keys held: they write on as the loops play, each by
                                                          * its own time, its note as long as it is held; their free sound
                                                          * let go, the loops' from the play position: ins_play) */
@@ -2566,7 +2894,7 @@ void lp_play(void)
         lp.ins = 0;
         lp.ers = 0;
     }
-    start_play();
+    act(A_PLAY, a, 4);
     if (lp.ikeys) ins_play();
     keys_into_stage();
 }
@@ -2593,10 +2921,8 @@ static int hold(int b)
     if (b == B_HOME) lp.hrow = -1;                      /* (HOME held: its combination, no tap) */
     if (b == B_PLAY) {
         if (lp.song == SG_ON && lp.pdefer) { player_lp_rest(2); lp.phold = 1; return 1; }
-        stage_tick();
-        stop_writing();
-        player_stop();
-        lp.kept = 0;
+        uint8_t a[1] = {AT_LOOPS};
+        act(A_STOP_TO_START, a, 1);
         ui_toast_t(TX("BACK TO THE START"));
         return 1;
     }
@@ -2622,10 +2948,10 @@ static int can_play(void) { return 1; }                 /* (the loops play with 
  * from there (STAGE ON) */
 static void stage_on_rec(void)
 {
-    lp.off = 0;
-    stage_tell();
+    uint8_t a[1] = {1};
+    act(A_STAGE_POWER, a, 1);
     if (lp_playing_here()) ui_toast_t(TX("STAGE ON"));
-    else { lp.arm = ARM_WAIT; ui_toast_t(TX("STAGE ON: ARMED")); }
+    else { act(A_ARM, &lp.kept, 1); ui_toast_t(TX("STAGE ON: ARMED")); }
     ui_dirty();
 }
 /* REC at its press: a count-in cancelled; RECORD LIVE armed: it starts (the loops as they are); CONTROL mode: refused;
@@ -2639,10 +2965,7 @@ static void rec(void)
     state(&st);
     if (st.count_beats || lp.song == SG_COUNT) {
         if (lp_rec_quiet()) return;
-        player_count_stop();
-        lp.arm = ARM_NONE;
-        song_cancel();
-        ui_toast_t(TX("CANCELLED"));
+        act(A_COUNT_IN_CANCEL, 0, 0);
         lp_rec_done();
         return;
     }
@@ -2724,8 +3047,8 @@ static int back(void)
         song_end_here(at);
         return 1;
     }
-    if (counting() || lp.song == SG_COUNT) player_count_stop();
-    else if (lp.song != SG_ARMED) return 0;
+    if (counting() || lp.song == SG_COUNT) { act(A_COUNT_IN_CANCEL, 0, 0); return 1; }
+    if (lp.song != SG_ARMED) return 0;
     lp.arm = ARM_NONE;
     song_cancel();
     ui_toast_t(TX("CANCELLED"));
@@ -2735,22 +3058,19 @@ static int tap(int b)
 {
     sync();
     if (b == B_SEQ) {                                   /* (CONTROL mode: the stage rests, its notes let go; back, it plays) */
-        lp.control = !lp.control;
-        if (lp.control) stop_writing();
-        stage_tell();
-        ui_toast(lp.control ? T("KEYS: CONTROL") : T("KEYS: PLAY"));
+        uint8_t a[1] = {(uint8_t)!lp.control};
+        act(A_STAGE_REST, a, 1);
         return 1;
     }
     if (b == B_GLO) { props(); return 1; }
     if (b == B_ENV) { carts(); return 1; }
     if (b == B_SEL) { menu(); return 1; }
-    if (b == B_ARP) { stage_switch(); return 1; }
+    if (b == B_ARP) { uint8_t a[1] = {lp.off}; act(A_STAGE_POWER, a, 1); return 1; }
     if (b == B_EDIT) { edit_fill(); return 1; }
     if (b == B_LFO) {                                   /* (at its release: .tap_now; ADJUST, the recorder, the stage off: nothing) */
         if (lp.adj || lp_rec_on() || lp.off) return 1;
-        lp.over = !lp.over;
-        ui_toast(lp.over ? T("OVERWRITE") : T("OVERDUB"));
-        stage_tick();
+        uint8_t a[1] = {(uint8_t)!lp.over};
+        act(A_STAGE_MODE, a, 1);
         return 1;
     }
     return 0;

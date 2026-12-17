@@ -109,8 +109,10 @@ combinations, holds and layers. MIDI notes need no learning: they play as the ke
     second of its press is taken as one.
 - **What learns what:** the knobs and MASTER learn CCs only; pads and buttons a note or a CC.
 - **A learned control answers on its own channel,** whatever MIDI IN CHANNEL says.
-- **AUTOMATIONS records it,** and MIDI's notes, as the FM-1's control it stands for, MASTER never
-  ([ui/screens/automations.md](ui/screens/automations.md)).
+- **AUTOMATIONS records it,** and MIDI's notes, MASTER never ([ui/screens/automations.md](ui/screens/automations.md)):
+  in CONTROLS as the FM-1's control it stands for; in ACTIONS as what that control did, MIDI's notes as the keys' notes
+  (past the keys' range, notes on the current instrument) and its pitch bend as the keys' bend
+  ([actions.md](actions.md)).
 - **How:** SETTINGS' MIDI page, EDIT on LEARN ([ui/screens/settings.md](ui/screens/settings.md#learn)):
   `TOUCH AN FM-1 CONTROL`; the FM-1's control turned or pressed (it does nothing else then),
   `MOVE THE MIDI CONTROL`; the outside one moved: its first message names it, and what comes within a

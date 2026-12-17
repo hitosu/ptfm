@@ -102,7 +102,7 @@ void ui_keys_song_init(void)
     keys_song[21] = 0xFF;                               /* one position: no pattern there */
     fxd_default(keys_song + 23);                        /* (after the mixer's count, 0) */
     fxd_set_on(keys_song + 23, FE_REVERB, 1);           /* and the REVERB at its own settings: the keys sound round at once */
-    builtin_rec_t r = {REC_SONG, UI_KEYS_SONG, 0, 1, sizeof keys_song, keys_song};
+    builtin_rec_t r = {REC_SONG, UI_KEYS_SONG, 0, 1, sizeof keys_song, keys_song, 0};
     store_builtin_extra(&r);
 }
 int ui_song_bpm(const ui_song_t *s)
@@ -131,7 +131,7 @@ typedef char editor_pattern_is_the_stores[UI_EDITOR_PATTERN == STORE_EDITOR_PAT 
 static const uint8_t editor_pattern[5] = {8, 63, 1, 0, 0};     /* 8 tracks x 64 rows, EDIT STEP 1, no track */
 void ui_editor_pattern_init(void)
 {
-    builtin_rec_t r = {REC_PATTERN, UI_EDITOR_PATTERN, 0, 1, sizeof editor_pattern, editor_pattern};
+    builtin_rec_t r = {REC_PATTERN, UI_EDITOR_PATTERN, 0, 1, sizeof editor_pattern, editor_pattern, 0};
     store_builtin_extra(&r);
 }
 int ui_patterns(uint8_t *nums, int max)
@@ -194,18 +194,19 @@ int ui_carts(uint8_t *nums, int max)
 /* a slot's bytes (NULL: empty or not stored) and where its name and LEVEL are (instruments.md: each type's slot) */
 static const uint16_t NAME_BIT[ENG_COUNT] = {0, 784, 123, 42, 176, 8, 121, 0};   /* (a favourite: no name, no slot;
                                                          * a sampler's in version 2) */
-static const uint8_t *slot_of(uint16_t ref, int *eng)
+static const uint8_t *slot_of(uint16_t ref, int *eng, uint8_t *buf)   /* (buf: REC_SLOT_BUF bytes) */
 {
     rec_cart_t c;
     *eng = ENG_NONE;
     if (rec_cart((uint8_t)(ref >> 8), &c)) return 0;
     *eng = c.kind;
-    return rec_slot(&c, (uint8_t)(ref & 255));
+    return rec_slot(&c, (uint8_t)(ref & 255), buf);
 }
 int ui_inst_name(uint16_t ref, char *dst)
 {
     int e;
-    const uint8_t *s = slot_of(ref, &e);
+    uint8_t sb[REC_SLOT_BUF];
+    const uint8_t *s = slot_of(ref, &e, sb);
     if (!s) { dst[0] = 0; return 0; }
     return ui_name6(s, NAME_BIT[e], 10, dst);
 }
@@ -230,6 +231,7 @@ int ui_slot_has(uint16_t ref, int playable)
 int ui_inst_level(uint16_t ref)
 {
     int e;
-    const uint8_t *s = slot_of(ref, &e);
+    uint8_t sb[REC_SLOT_BUF];
+    const uint8_t *s = slot_of(ref, &e, sb);
     return s ? (int8_t)ui_bits(s, NAME_BIT[e] + 60u, 8) : 0;
 }

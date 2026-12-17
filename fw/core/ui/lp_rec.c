@@ -12,6 +12,7 @@
 #include "ui_core.h"
 #include "ui_data.h"
 #include "ui_lp.h"
+#include "act.h"
 #include "../play/player.h"
 #include "../play/loops.h"
 #include "../play/rec.h"
@@ -164,11 +165,42 @@ static uint32_t make(uint8_t *buf, uint32_t max)
 /* REC: the pattern onto the stage in place of what it held (PATTERN ON THE STAGE), in the sound the preview had, POLY when
  * it fills more than one row; the preview's sounding notes go on as the stage's (alone: the loops start from where it
  * was; nothing playing: nothing starts). No step on, or the stage refusing it: refused, nothing changed */
+int lp_rec_put(const uint8_t *p)
+{
+    lp_pr_t keep = lp_pr;
+    int r = ACT_NOTMET;
+    for (int i = 0; i < 4; i++) {
+        lp_pr.note[i] = p[2 + i] < 128 ? p[2 + i] : 0;
+        lp_pr.on[i] = (uint16_t)(p[6 + 2 * i] | p[7 + 2 * i] << 8);
+        lp_pr.tie[i] = (uint16_t)((p[14 + 2 * i] | p[15 + 2 * i] << 8) & ~lp_pr.on[i]);
+    }
+    lp_pr.nlen = p[22];
+    lp_pr.len = p[23];
+    if (lp_pr.len >= 4 && lp_pr.len <= 16 && lp_pr.nlen <= LPN_NEXT && nl_ok(lp_pr.nlen) && lanes())
+        r = lp_stage_from(make, (uint16_t)(p[0] << 8 | p[1]), lanes() > 1) ? ACT_FULL : ACT_OK;
+    lp_pr = keep;
+    return r;
+}
 static int write(void)
 {
     if (!lanes()) { ui_refuse_t(B_REC, TX("NO STEPS ON")); return 0; }
     int heard = lp_playing_here() || alone();
-    if (lp_stage_from(make, lp_rec_inst(), lanes() > 1)) return 0;
+    uint16_t in = lp_rec_inst();
+    uint8_t a[24];
+    a[0] = (uint8_t)(in >> 8);
+    a[1] = (uint8_t)in;
+    for (int i = 0; i < 4; i++) {
+        a[2 + i] = lp_pr.note[i];
+        a[6 + 2 * i] = (uint8_t)lp_pr.on[i];
+        a[7 + 2 * i] = (uint8_t)(lp_pr.on[i] >> 8);
+        a[14 + 2 * i] = (uint8_t)lp_pr.tie[i];
+        a[15 + 2 * i] = (uint8_t)(lp_pr.tie[i] >> 8);
+    }
+    a[22] = lp_pr.nlen;
+    a[23] = lp_pr.len;
+    int r = act(A_STAGE_PATTERN, a, 24);
+    if (r == ACT_NOTMET) ui_refuse(B_REC);              /* (FULL: the stage's refusal said) */
+    if (r != ACT_OK) return 0;
     if (heard) player_lp_preview_keep();
     ui_toast_t(TX("PATTERN ON THE STAGE"));
     return 1;

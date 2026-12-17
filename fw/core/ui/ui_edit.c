@@ -96,7 +96,7 @@ static void samples_back(uint8_t cart, int slot)
     uint8_t back[32] = {0};                             /* (the numbers first: a forget may move what c points at) */
     if (rec_cart(cart, &c) || c.kind != REC_SAMPLER) return;
     for (int s = slot < 0 ? 0 : slot; s < (slot < 0 ? c.nslots : slot + 1); s++) {
-        const uint8_t *x = rec_slot(&c, (uint8_t)s);
+        const uint8_t *x = rec_slot(&c, (uint8_t)s, 0);
         if (!x) continue;
         rec_sampler_inst(x, &si);
         if (store_edit_has(REC_SAMPLE, si.sample, 0) == 2) back[si.sample >> 3] |= (uint8_t)(1u << (si.sample & 7));

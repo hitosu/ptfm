@@ -11,6 +11,7 @@
 extern const txt_t UI_PUNCH_NAME[16];   /* "LOOP 1/4" ... "VINYL STOP" (commands.md#punch-ins; TX texts: T() them) */
 extern const txt_t UI_PUNCH_CHIP[16];   /* in 9 characters: "ECHO THRW" */
 void ui_punch_down(int k);              /* its key pressed */
+int ui_punch_act(int id, const uint8_t *p);   /* the actions PUNCH_BEGIN / _HOLD / _END (act.c) */
 void ui_punch_up(int k);                /* its key let go */
 int ui_punch_arp(void);                 /* ARP pressed: a punch-in's key held -> held on (1: ARP taken) */
 void ui_punch_off(void);                /* the one running stops */

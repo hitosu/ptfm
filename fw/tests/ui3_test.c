@@ -33,6 +33,7 @@
 #include "ui/ui_punch.h"
 #include "ui/ui_lp.h"
 #include "ui/ui_storage.h"
+#include "ui/act.h"
 #include "eng/juno/juno.h"
 const char *ui_toast_now(void);
 
@@ -1193,7 +1194,7 @@ static int fusion_slot(const char *name)        /* the FUSION cartridge's slot o
     size_t n = strlen(name);
     if (rec_cart(FUS, &c) || c.kind != REC_FUSION) return -1;
     for (int s = 0; s < c.nslots; s++) {
-        const uint8_t *p = rec_slot(&c, (uint8_t)s);
+        const uint8_t *p = rec_slot(&c, (uint8_t)s, 0);
         if (!p) continue;
         rec_slot_name(REC_FUSION, p, nm);
         if (!strncmp(nm, name, n) && (nm[n] == ' ' || !nm[n])) return s;
@@ -7122,6 +7123,15 @@ static void test_speed(void)
     tap(B_PLAY); run(300);
     player_state(&st, 0);
     check(st.playing && st.tempo_share == want && st.bpm10 == b1, "PLAYBACK speed: kept through a pause and PLAY");
+    if (s.npos > 1) {                                   /* K1 paused: where PLAY resumes (no JUMP: nothing plays) */
+        tap(B_PLAY); run(200);
+        player_state(&st, 0);
+        int p0 = st.pos, to = p0 + 1 < s.npos ? p0 + 1 : p0 - 1;
+        turn(K_K1, to > p0 ? 1 : -1); run(100);
+        tap(B_PLAY); run(300);
+        player_state(&st, 0);
+        check(st.playing && st.pos == to, "PLAYBACK: K1 paused moves where PLAY resumes");
+    }
     turn(K_K3, -6);                                     /* K3: the songs' volume */
     run(100);
     player_state(&st, 0);
@@ -7910,7 +7920,7 @@ static void test_samp_marks(void)
     for (int i = 0; i < nc && sc < 0; i++) {            /* (a looped instrument on a sample of a second or more) */
         if (ins_kind(carts[i]) != REC_SAMPLER || rec_cart(carts[i], &c)) continue;
         for (int s = 0; s < c.nslots && sc < 0; s++) {
-            const uint8_t *x = rec_slot(&c, (uint8_t)s);
+            const uint8_t *x = rec_slot(&c, (uint8_t)s, 0);
             if (!x) continue;
             rec_sampler_inst(x, &si);
             if (si.loop && !rec_sample(si.sample, &sa) && sa.length >= (sa.rate ? sa.rate : 44100u)) { sc = carts[i]; ss = s; }
@@ -7964,7 +7974,8 @@ static void test_keys_dry(void)
     rec_cart_t c;
     if (!rec_cart(0xF8, &c))                            /* (JUNO-106: a patch with its chorus on) */
         for (int s = 0; s < c.nslots && !juno; s++) {
-            const uint8_t *x = rec_slot(&c, (uint8_t)s);
+            uint8_t sb[REC_SLOT_BUF];
+            const uint8_t *x = rec_slot(&c, (uint8_t)s, sb);
             uint8_t p[18];
             if (!x) continue;
             rec_juno_patch(x, p);
@@ -11804,7 +11815,7 @@ static uint8_t fusion_pat(int slot)
 {
     rec_cart_t c;
     if (slot < 0 || rec_cart(FUS, &c) || c.kind != REC_FUSION) return 0;
-    const uint8_t *p = rec_slot(&c, (uint8_t)slot);
+    const uint8_t *p = rec_slot(&c, (uint8_t)slot, 0);
     return p ? rec_fusion_pattern(p) : 0;
 }
 static void plist_pick(int pat) { (void)pat; }
@@ -14002,6 +14013,753 @@ static void test_automations(void)
  * CUT's 2 s, still switching the effects off when played); events of one pass together; its toasts; NOTHING TO COMPACT;
  * an empty slot; the edit memory too full; REVERT and SAVE; a slot of 3 parts written again in 2, event for event and
  * byte for byte as the test's writer writes them (the format's rule: two writers, the same bytes) */
+/* AUTOMATIONS in ACTIONS (specs/proposals/202612071836-action-automations.md, its first actions): the player's changes
+ * recorded as actions (version 2), put back by hand, played back on another screen: the same end; the EDITOR's written
+ * relative to its cursor */
+static int au2_ids(int slot, int *ids, int max)         /* a version 2 slot's actions in order (-1: not version 2) */
+{
+    static const int TB[5] = {5, 8, 12, 16, 24};
+    int n = 0;
+    for (int part = 0; part < 16; part++) {
+        uint32_t len, b;
+        uint8_t ver;
+        const uint8_t *p = store_get(REC_AUTO, 0, (uint8_t)(slot * 16 + part), &len, &ver);
+        if (!p) break;
+        if (ver != 2) return -1;
+        uint32_t h = part ? 0u : 1u, cnt = (uint32_t)(p[h] | p[h + 1] << 8);
+        b = 8u * (h + 2u);
+        for (uint32_t i = 0; i < cnt; i++) {
+            int k = 0;
+            while (k < 4 && au_bits(p, &b, 1)) k++;
+            au_bits(p, &b, TB[k]);
+            int id = (int)au_bits(p, &b, 8), l;
+            if (id == 255) id += (int)au_bits(p, &b, 8);
+            l = (int)au_bits(p, &b, 4);
+            if (l == 15) l = (int)au_bits(p, &b, 16);
+            b += 8u * (uint32_t)l;
+            if (n < max) ids[n] = id;
+            n++;
+        }
+        if (b > 8u * len) return -1;
+    }
+    return n;
+}
+static int au2_count(const int *ids, int n, int id) { int c = 0; for (int i = 0; i < n; i++) c += ids[i] == id; return c; }
+static int au2_notes(uint8_t pat, int m, int *r, int *t, int max)   /* the cells holding note m: their places */
+{
+    rec_pat_t p;
+    rec_cell_t c;
+    int n = 0;
+    if (rec_pattern(pat, &p)) return 0;
+    for (int tr = 0; tr < p.ntrk; tr++)
+        for (int row = 0; row < p.rows; row++)
+            if (ed_cell(pat, row, tr, &c) && (c.has & RC_NOTE) && c.note == m && n < max) { r[n] = row; t[n] = tr; n++; }
+    return n;
+}
+static void test_auto_actions(void)
+{
+    int op6 = UI_BLACK[5], ids[64], n, r[8], t[8];
+    uint8_t s0[FX_SETUP_LEN], s1[FX_SETUP_LEN], s2[FX_SETUP_LEN];
+    char msg[200];
+    fxt_t tg;
+    player_stop(); run(100);
+    ua_record_actions(1);
+    ui_set_inst(UI_FIRST_INST);
+    home_key(UI_BLACK[7]);                              /* (STATUS) */
+    uint32_t m0 = ui_cur.mutes;
+    home_key(op6);
+    key(UI_WHITE[10], 1); key(UI_WHITE[10], 0);         /* (slot 0A) */
+    tap(B_REC);
+    check(screen_is("STATUS") && ua_state() == 1, "ACTIONS: REC records slot 0A from STATUS");
+    run(800);                                           /* (armed: nothing yet, so no time) */
+    home_key(UI_WHITE[5]);                              /* HOME + a white key: track 05 muted, a MUTE */
+    run(300);
+    key(UI_WHITE[0], 1); run(250); key(UI_WHITE[0], 0); /* a NOTE_ON, a NOTE_OFF */
+    run(200);
+    tap(B_FX);
+    check(screen_is("FX") && fxt_get(&tg), "ACTIONS: (FX open on a setup)");
+    fxt_setup(&tg, s0);
+    turn(K_K1, 3); run(300);                            /* the effect's first knob: FIELD_SETs */
+    fxt_setup(&tg, s1);
+    tap(B_FX); run(200);
+    uint32_t m1 = ui_cur.mutes;
+    home_key(op6);
+    check(screen_is("AUTOMATIONS") && !ua_state() && ui_toast_now() && !strncmp(ui_toast_now(), "AUTOMATION 0A RECORDED: 0:0", 27),
+          "ACTIONS: HOME + OP6 ends it: AUTOMATION 0A RECORDED");
+    n = au2_ids(10, ids, 64);
+    snprintf(msg, sizeof msg, "ACTIONS: the slot version 2: %d actions, MUTE %d, NOTE_ON %d, NOTE_OFF %d, FIELD_SET %d", n,
+             au2_count(ids, n, A_MUTE), au2_count(ids, n, A_NOTE_ON), au2_count(ids, n, A_NOTE_OFF), au2_count(ids, n, A_FIELD_SET));
+    check(n > 0 && ids[0] == A_MUTE && au2_count(ids, n, A_MUTE) == 1 && au2_count(ids, n, A_NOTE_ON) == 1 &&
+          au2_count(ids, n, A_NOTE_OFF) == 1 && au2_count(ids, n, A_FIELD_SET) >= 1, msg);
+    check(m1 != m0 && memcmp(s0, s1, FX_SETUP_LEN), "ACTIONS: (what it recorded changed the mutes and the setup)");
+    /* put back by hand, then played on VISUAL: the same end */
+    ui_cur.mutes = m0; ui_mutes_changed();
+    fxt_revert(&tg);
+    fxt_setup(&tg, s2);
+    check(!memcmp(s2, s0, FX_SETUP_LEN) && ui_cur.mutes == m0, "ACTIONS: (the mute and the knob put back)");
+    home_key(UI_BLACK[6]);                              /* (VISUAL) */
+    home_key(op6);
+    tap(B_PLAY);
+    check(screen_is("VISUAL") && ua_state() == 2, "ACTIONS: PLAY plays it where AUTOMATIONS was opened from (VISUAL)");
+    check(wait_toast("AUTOMATION 0A PLAYED", 5000) >= 0, "ACTIONS: ... to its end: AUTOMATION 0A PLAYED");
+    fxt_setup(&tg, s2);
+    check(screen_is("VISUAL") && ui_cur.mutes == m1 && !memcmp(s2, s1, FX_SETUP_LEN),
+          "ACTIONS: played back on VISUAL, the mutes and the setup as the recording left them");
+    ui_cur.mutes = m0; ui_mutes_changed();
+    fxt_revert(&tg);
+    /* the EDITOR: a note at the cursor, EDIT STEP's move, a track right, a note: played at another cursor, shifted */
+    home_key(3);                                        /* (OP2: the EDITOR) */
+    check(screen_is("EDITOR"), "ACTIONS: (the EDITOR)");
+    uint8_t pat = ui_cur.pattern;
+    ed_new_pattern(pat, 8, 64, 1);                      /* (empty, EDIT STEP 1: put back at the end) */
+    run(100);
+    int e0 = au2_notes(pat, ui_midi(UI_WHITE[0]), r, t, 8) + au2_notes(pat, ui_midi(UI_WHITE[2]), r, t, 8);
+    home_key(op6);
+    key(UI_WHITE[11], 1); key(UI_WHITE[11], 0);         /* (slot 0B) */
+    tap(B_REC);
+    tap(B_REC);                                         /* (the EDITOR's REC, not an action yet) */
+    key(UI_WHITE[0], 1); run(100); key(UI_WHITE[0], 0);
+    turn(K_ALG, 1); run(100);
+    key(UI_WHITE[2], 1); run(100); key(UI_WHITE[2], 0);
+    run(200);
+    home_key(op6);
+    n = au2_ids(11, ids, 64);
+    int ra[8], ta[8], rb[8], tb[8];
+    int na = au2_notes(pat, ui_midi(UI_WHITE[0]), ra, ta, 8), nb = au2_notes(pat, ui_midi(UI_WHITE[2]), rb, tb, 8);
+    snprintf(msg, sizeof msg, "ACTIONS: the EDITOR's: %d actions (WRITE_NOTE %d, CURSOR %d), notes at %d.%d and %d.%d", n,
+             au2_count(ids, n, A_WRITE_NOTE), au2_count(ids, n, A_CURSOR), na ? ra[0] : -1, na ? ta[0] : -1, nb ? rb[0] : -1,
+             nb ? tb[0] : -1);
+    check(!e0 && na == 1 && nb == 1 && tb[0] == ta[0] + 1 && au2_count(ids, n, A_WRITE_NOTE) == 2 && au2_count(ids, n, A_CURSOR) >= 1, msg);
+    int rbr = rb[0], tbr = tb[0];
+    ed_new_pattern(pat, 8, 64, 1);                      /* (emptied again) */
+    run(100);
+    check(!au2_notes(pat, ui_midi(UI_WHITE[0]), r, t, 8), "ACTIONS: (the notes put back)");
+    /* played from STATUS: its first action needs the EDITOR: AUTOMATION 0B CAN'T GO ON, nothing written */
+    home_key(UI_BLACK[7]);
+    home_key(op6);
+    tap(B_PLAY);
+    run(500);
+    check(!ua_state() && lp_toast("AUTOMATION 0B CAN'T GO ON") && !au2_notes(pat, ui_midi(UI_WHITE[0]), r, t, 8),
+          "ACTIONS: played off the EDITOR: AUTOMATION 0B CAN'T GO ON, nothing written");
+    /* played on the EDITOR at a cursor 8 rows down: the same notes, 8 rows down */
+    home_key(3);
+    turn(K_SELECT, 8); run(100);
+    home_key(op6);
+    tap(B_PLAY);
+    check(screen_is("EDITOR") && ua_state() == 2, "ACTIONS: played on the EDITOR");
+    check(wait_toast("AUTOMATION 0B PLAYED", 5000) >= 0, "ACTIONS: ... AUTOMATION 0B PLAYED");
+    na = au2_notes(pat, ui_midi(UI_WHITE[0]), r, t, 8);
+    nb = au2_notes(pat, ui_midi(UI_WHITE[2]), rb, tb, 8);
+    snprintf(msg, sizeof msg, "ACTIONS: the EDITOR's notes written relative to the cursor (left 2 rows down and a track right by the "
+             "recording, then 8 rows down): 10 rows down, a track right (%d.%d, %d.%d)",
+             na ? r[0] : -1, na ? t[0] : -1, nb ? rb[0] : -1, nb ? tb[0] : -1);
+    check(na == 1 && nb == 1 && r[0] == ra[0] + 10 && t[0] == ta[0] + 1 && rb[0] == rbr + 10 && tb[0] == tbr + 1, msg);
+    /* the EDITOR's edits as actions: the note editor (a key's note), COPY, the cursor down, PASTE, a note off (LFO); the
+     * pattern emptied, played back at the same cursor: the same cells */
+    {
+        rec_cell_t c;
+        int m0 = ui_midi(UI_WHITE[0]);
+        ed_new_pattern(pat, 8, 64, 1);
+        run(100);
+        turn(K_SELECT, -128); turn(K_ALG, -16); run(100);
+        home_key(op6);
+        key(UI_WHITE[11], 1); key(UI_WHITE[11], 0);     /* (slot 0B again) */
+        tap(B_REC);
+        if (ui_top()) tap(B_OCTP);
+        tap(B_EDIT);
+        key(UI_WHITE[0], 1); run(100); key(UI_WHITE[0], 0);
+        tap(B_EDIT);
+        menu_pick("COPY");
+        turn(K_SELECT, 4); run(100);
+        menu_pick("PASTE");
+        turn(K_SELECT, 2); run(100);
+        tap(B_LFO);
+        run(200);
+        home_key(op6);
+        n = au2_ids(11, ids, 64);
+        int ok0 = ed_cell(pat, 0, 0, &c) && c.note == m0, ok4 = ed_cell(pat, 4, 0, &c) && c.note == m0;
+        int ok6 = ed_cell(pat, 6, 0, &c) && c.note == REC_NOTE_OFF;
+        snprintf(msg, sizeof msg, "ACTIONS: the EDITOR's edits: %d actions (EDIT_BEGIN %d, CELL_SET %d, EDIT_END %d, BLOCK_COPY %d, "
+                 "BLOCK_PASTE %d, CURSOR %d), cells %d %d %d", n, au2_count(ids, n, A_EDIT_BEGIN), au2_count(ids, n, A_CELL_SET),
+                 au2_count(ids, n, A_EDIT_END), au2_count(ids, n, A_BLOCK_COPY), au2_count(ids, n, A_BLOCK_PASTE),
+                 au2_count(ids, n, A_CURSOR), ok0, ok4, ok6);
+        check(ok0 && ok4 && ok6 && au2_count(ids, n, A_EDIT_BEGIN) == 1 && au2_count(ids, n, A_EDIT_END) == 1 &&
+              au2_count(ids, n, A_CELL_SET) == 2 && au2_count(ids, n, A_BLOCK_COPY) == 1 && au2_count(ids, n, A_BLOCK_PASTE) == 1 &&
+              au2_count(ids, n, A_CURSOR) == 7, msg);
+        ed_new_pattern(pat, 8, 64, 1);
+        run(100);
+        home_key(3);
+        turn(K_SELECT, -128); turn(K_ALG, -16); run(100);
+        home_key(op6);
+        tap(B_PLAY);                                    /* (its menus' times: some 9 s) */
+        check(wait_toast("AUTOMATION 0B PLAYED", 20000) >= 0, "ACTIONS: the EDITOR's edits played back: AUTOMATION 0B PLAYED");
+        ok0 = ed_cell(pat, 0, 0, &c) && c.note == m0; ok4 = ed_cell(pat, 4, 0, &c) && c.note == m0;
+        ok6 = ed_cell(pat, 6, 0, &c) && c.note == REC_NOTE_OFF;
+        snprintf(msg, sizeof msg, "ACTIONS: ... the same cells: the note (%d), its copy 4 rows down (%d), the note off (%d)", ok0, ok4, ok6);
+        check(ok0 && ok4 && ok6 && !ed_cell(pat, 1, 0, &c), msg);
+        /* a pattern's size as FIELD_SET (the EDITOR's: FF), and a block action's needs */
+        check(act_field(REC_PATTERN, 0xFF, 0, 0, 6) == ACT_OK && ui_pattern_tracks(pat) == 6 &&
+              act_field(REC_PATTERN, 0xFF, 0, 0, 6) == ACT_SKIP && act_field(REC_PATTERN, 0xFF, 0, 0, 17) == ACT_NOTMET,
+              "ACTIONS: TRACKS as FIELD_SET: made, then skipped; 17 not met");
+        uint8_t bk[6] = {0, 0, 0, 9, 0, 0};             /* (10 tracks from the cursor: past 6) */
+        check(act(A_BLOCK_CLEAR, bk, 6) == ACT_NOTMET, "ACTIONS: a block past the pattern's tracks: not met");
+    }
+    ui_edit_revert(REC_PATTERN, pat, 0);
+    /* the transport on STATUS: PLAY, PAUSE, PLAY on, the CUT held and let go; played back from a stop: the song plays
+     * again, heard (the CUT let go by its own CUT_END) */
+    player_state_t ps;
+    player_stop(); run(200);
+    home_key(UI_BLACK[7]);
+    home_key(op6);
+    key(UI_WHITE[12], 1); key(UI_WHITE[12], 0);         /* (slot 0C) */
+    tap(B_REC);
+    if (ui_top()) tap(B_OCTP);                          /* (a slot holding one: replaced) */
+    check(ua_state() == 1, "ACTIONS: (recording slot 0C)");
+    tap(B_PLAY); run(600);
+    tap(B_PLAY); run(200);
+    tap(B_PLAY); run(300);
+    tap(B_HOME); press(B_REC); run(300); release(B_REC); run(200);
+    home_key(op6);
+    n = au2_ids(12, ids, 64);
+    snprintf(msg, sizeof msg, "ACTIONS: the transport: %d actions (PLAY %d, PAUSE %d, CUT_BEGIN %d, CUT_END %d)", n,
+             au2_count(ids, n, A_PLAY), au2_count(ids, n, A_PAUSE), au2_count(ids, n, A_CUT_BEGIN), au2_count(ids, n, A_CUT_END));
+    check(n == 5 && ids[0] == A_PLAY && ids[1] == A_PAUSE && ids[2] == A_PLAY && ids[3] == A_CUT_BEGIN && ids[4] == A_CUT_END, msg);
+    player_stop(); run(300);
+    ui_player_state(&ps);
+    check(!ps.playing, "ACTIONS: (stopped by hand)");
+    home_key(op6);                                      /* (from STATUS) */
+    tap(B_PLAY);
+    check(wait_toast("AUTOMATION 0C PLAYED", 5000) >= 0, "ACTIONS: the transport played back: AUTOMATION 0C PLAYED");
+    run(100);
+    ui_player_state(&ps);
+    check(ps.playing && ps.what == PL_SONG && ps.song == ui_cur.song && !ps.hushed,
+          "ACTIONS: ... the song playing again, heard (its CUT let go)");
+    /* a recording ending with the CUT held: its CUT_END written for it; PLAY held: STOP_TO_START */
+    player_stop(); run(200);
+    home_key(op6);
+    key(UI_WHITE[13], 1); key(UI_WHITE[13], 0);         /* (slot 0D) */
+    tap(B_REC);
+    if (ui_top()) tap(B_OCTP);
+    check(ua_state() == 1, "ACTIONS: (recording slot 0D)");
+    press(B_PLAY); run(1200); release(B_PLAY); run(200);   /* (held: stopped, back to the start) */
+    tap(B_HOME); press(B_REC); run(200);
+    home_key(op6);                                      /* (the end, the CUT still held) */
+    release(B_REC); run(200);
+    n = au2_ids(13, ids, 64);
+    snprintf(msg, sizeof msg, "ACTIONS: PLAY held, then the CUT held past the end: %d actions (STOP_TO_START %d, CUT_BEGIN %d, "
+             "CUT_END %d: written by the end)", n, au2_count(ids, n, A_STOP_TO_START), au2_count(ids, n, A_CUT_BEGIN),
+             au2_count(ids, n, A_CUT_END));
+    check(n == 4 && ids[0] == A_PLAY && ids[1] == A_STOP_TO_START && ids[2] == A_CUT_BEGIN && ids[3] == A_CUT_END, msg);
+    player_stop(); run(200);
+    /* FX LIVE: a punch-in held, held on by ARP, stopped by its key; one replaced by another; BYPASS held: recorded, then
+     * played back on FX: the first punch-in running at its start, none and no BYPASS at its end */
+    tap(B_FX);
+    check(screen_is("FX"), "ACTIONS: (FX)");
+    home_key(op6);
+    key(UI_WHITE[14], 1); key(UI_WHITE[14], 0);         /* (slot 0E) */
+    tap(B_REC);
+    if (ui_top()) tap(B_OCTP);
+    check(ua_state() == 1 && screen_is("FX"), "ACTIONS: (recording slot 0E on FX)");
+    key(UI_WHITE[3], 1); run(300);
+    int pk1 = ui_punch_now();
+    tap(B_ARP);                                         /* (held on) */
+    key(UI_WHITE[3], 0); run(300);
+    int pk2 = ui_punch_now(), kept = ui_punch_kept();
+    key(UI_WHITE[3], 1); key(UI_WHITE[3], 0); run(200);  /* (its key again: off) */
+    int pk3 = ui_punch_now();
+    key(UI_WHITE[5], 1); run(200); key(UI_WHITE[6], 1); run(200);   /* (6 replaces 5) */
+    int pk4 = ui_punch_now();
+    key(UI_WHITE[6], 0); key(UI_WHITE[5], 0); run(200);
+    key(UI_BLACK[10], 1); run(200); key(UI_BLACK[10], 0); run(200);   /* (BYPASS) */
+    home_key(op6);
+    n = au2_ids(14, ids, 64);
+    snprintf(msg, sizeof msg, "ACTIONS: punch-ins and BYPASS by hand (%d %d%d %d %d): %d actions, PUNCH_BEGIN %d, PUNCH_HOLD %d, "
+             "PUNCH_END %d, BYPASS_BEGIN %d, BYPASS_END %d", pk1, pk2, kept, pk3, pk4, n, au2_count(ids, n, A_PUNCH_BEGIN),
+             au2_count(ids, n, A_PUNCH_HOLD), au2_count(ids, n, A_PUNCH_END), au2_count(ids, n, A_BYPASS_BEGIN),
+             au2_count(ids, n, A_BYPASS_END));
+    check(pk1 == 3 && pk2 == 3 && kept && pk3 < 0 && pk4 == 6 && n == 9 && ids[0] == A_PUNCH_BEGIN && ids[1] == A_PUNCH_HOLD &&
+          au2_count(ids, n, A_PUNCH_BEGIN) == 3 && au2_count(ids, n, A_PUNCH_END) == 3 && au2_count(ids, n, A_BYPASS_BEGIN) == 1 &&
+          au2_count(ids, n, A_BYPASS_END) == 1, msg);
+    tap(B_PLAY);                                        /* (AUTOMATIONS' PLAY: back on FX) */
+    run(100);
+    int pp = ui_punch_now();
+    check(wait_toast("AUTOMATION 0E PLAYED", 6000) >= 0, "ACTIONS: the punch-ins played back: AUTOMATION 0E PLAYED");
+    run(100);
+    ui_player_state(&ps);
+    snprintf(msg, sizeof msg, "ACTIONS: ... on FX, punch-in %d at its start; at its end none (%d), not bypassed", pp, ui_punch_now());
+    check(screen_is("FX") && pp == 3 && ui_punch_now() < 0, msg);
+    /* a recording ending with a punch-in's key held: its end written for it; held on by ARP: it runs on */
+    home_key(op6);
+    key(UI_WHITE[15], 1); key(UI_WHITE[15], 0);         /* (slot 0F) */
+    tap(B_REC);
+    if (ui_top()) tap(B_OCTP);
+    key(UI_WHITE[2], 1); run(300);
+    press(B_HOME); key(op6, 1); key(op6, 0); release(B_HOME); run(200);   /* (the end, the key still held) */
+    key(UI_WHITE[2], 0); run(200);
+    n = au2_ids(15, ids, 64);
+    snprintf(msg, sizeof msg, "ACTIONS: a punch-in's key held past the end: %d actions (PUNCH_END %d: written by the end)", n,
+             au2_count(ids, n, A_PUNCH_END));
+    check(n == 2 && ids[0] == A_PUNCH_BEGIN && ids[1] == A_PUNCH_END, msg);
+    /* FX's setup as actions: MOVE a swap in the chain (LIMITER fixed), ROUTING, KEYS DRY, a GATE step */
+    home_key(UI_BLACK[7]); tap(B_FX);
+    check(fxt_get(&tg), "ACTIONS: (FX on a setup)");
+    uint8_t sb[FX_SETUP_LEN], c0[12], c1[12], st0[16], st1[16];
+    fxt_setup(&tg, sb);
+    int nc = fxd_chain(sb, c0), mi = -1, sends = fxd_sends(sb), lim = -1;
+    for (int i = 0; i + 1 < nc && mi < 0; i++) {
+        int ok2 = 1;
+        for (int j = i; j <= i + 1; j++)
+            if (c0[j] == FE_LIMITER || c0[j] == FE_DUCK || c0[j] == FE_METRONOME ||
+                (sends && (c0[j] == FE_CHORUS || c0[j] == FE_DELAY || c0[j] == FE_REVERB))) ok2 = 0;
+        if (ok2) mi = i;
+    }
+    for (int i = 0; i < nc; i++) if (c0[i] == FE_LIMITER) lim = i;
+    uint8_t mv[4] = {(uint8_t)tg.kind, tg.num, mi >= 0 ? c0[mi] : 0, (uint8_t)(mi + 1)};
+    int r1 = act(A_FX_MOVE, mv, 4), r2 = act(A_FX_MOVE, mv, 4);
+    fxt_setup(&tg, sb);
+    fxd_chain(sb, c1);
+    uint8_t ml[4] = {(uint8_t)tg.kind, tg.num, FE_LIMITER, 0};
+    int r3 = lim >= 0 ? act(A_FX_MOVE, ml, 4) : ACT_NOTMET;
+    snprintf(msg, sizeof msg, "ACTIONS: FX_MOVE: swapped (%d), again skipped (%d), LIMITER refused (%d)", r1, r2, r3);
+    check(mi >= 0 && r1 == ACT_OK && r2 == ACT_SKIP && r3 == ACT_NOTMET && c1[mi] == c0[mi + 1] && c1[mi + 1] == c0[mi], msg);
+    int r4 = act_field(tg.kind, tg.num, AF_SETUP, AF_ROUTING, !sends), r5 = act_field(tg.kind, tg.num, AF_SETUP, AF_ROUTING, !sends);
+    fxt_setup(&tg, sb);
+    check(r4 == ACT_OK && r5 == ACT_SKIP && fxd_sends(sb) == !sends, "ACTIONS: ROUTING (FIELD_SET): set, again skipped");
+    fxt_revert(&tg);
+    int d0 = ui_set[S_KEYS_FX], r6 = act_field(REC_SETTINGS, 0, 0, AF_KEYS_DRY, !d0), d1 = ui_set[S_KEYS_FX];
+    ui_gate_get(0, st0);
+    int r7 = act_field(REC_SETTINGS, 0, 0x10, 3, st0[3] == 2 ? 1 : 2);
+    ui_gate_get(0, st1);
+    int r8 = act_field(REC_SETTINGS, 0, 0x10, 3, 7);
+    snprintf(msg, sizeof msg, "ACTIONS: KEYS DRY (%d) and a GATE step (%d; a value past X4 refused: %d) as FIELD_SETs of the settings", r6,
+             r7, r8);
+    check(r6 == ACT_OK && d1 == !d0 && r7 == ACT_OK && st1[3] == (st0[3] == 2 ? 1 : 2) && r8 == ACT_NOTMET, msg);
+    ui_edit_revert(REC_SETTINGS, 0, 0);
+    ui_settings_reload();
+    /* LOOPS (two loops): recorded on LOOPS in slot 0D: SELECT to loop 1, SEL held + ALGORITHM (its SHIFT), CONTROL's white key
+     * 0 (a mute), LFO (OVERWRITE), ARP (the stage off); put back by hand, played back: the same again */
+    {
+        static const lpc_t la[1] = {{0, 0, 60}}, lb[1] = {{8, 0, 64}};
+        lp_fresh(16, 120);
+        lp_make(16, 16, 1, 0, la, 1);
+        lp_make(16, 16, 1, 0, lb, 1);
+        lp_select(0);
+        home_key(op6);
+        key(UI_WHITE[13], 1); key(UI_WHITE[13], 0);
+        tap(B_REC);
+        if (ui_top()) tap(B_OCTP);
+        check(ua_state() == 1 && screen_is("LOOPS"), "ACTIONS: (recording slot 0D on LOOPS)");
+        turn(K_SELECT, 1);
+        press(B_SEL); turn(K_ALG, 1); release(B_SEL); run(100);
+        tap(B_SEQ); key(UI_WHITE[0], 1); run(50); key(UI_WHITE[0], 0); run(100); tap(B_SEQ);
+        tap(B_LFO); tap(B_ARP);
+        int sel = loops_sel(), sh = loops_shift(1), mu = loops_muted(0), off = stage_off();
+        home_key(op6);
+        n = au2_ids(13, ids, 64);
+        snprintf(msg, sizeof msg, "ACTIONS: LOOPS by hand (sel %d, shift %d, muted %d, stage off %d): %d actions %d %d %d %d %d", sel, sh,
+                 mu, off, n, ids[0], ids[1], ids[2], ids[3], ids[4]);
+        check(sel == 1 && sh == 1 && mu && off && n == 7 && ids[0] == A_LOOP_SELECT && ids[1] == A_FIELD_SET && ids[2] == A_STAGE_REST &&
+              ids[3] == A_MUTE && ids[4] == A_STAGE_REST && ids[5] == A_STAGE_MODE && ids[6] == A_STAGE_POWER, msg);
+        home_key(22);
+        tap(B_ARP); tap(B_LFO);                         /* (the stage on, OVERDUB: not recording now) */
+        ui_edit_loops(loops_set_shift(1, 0), ui_edit_used());
+        ui_edit_loops(loops_set_muted(0, 0), ui_edit_used());
+        loops_changed(0);
+        lp_select(0);
+        home_key(op6);
+        tap(B_PLAY);
+        check(wait_toast("AUTOMATION 0D PLAYED", 6000) >= 0, "ACTIONS: the LOOPS automation played back: AUTOMATION 0D PLAYED");
+        snprintf(msg, sizeof msg, "ACTIONS: ... on LOOPS (%d): loop 1 selected (%d), its SHIFT 1 (%d), loop 0 muted (%d), the stage off (%d)",
+                 screen_is("LOOPS"), loops_sel(), loops_shift(1), loops_muted(0), stage_off());
+        check(screen_is("LOOPS") && loops_sel() == 1 && loops_shift(1) == 1 && loops_muted(0) && stage_off(), msg);
+        tap(B_ARP);
+        /* LOOPS' PLAY, a stage key played, PLAY again (back to the start), in slot 0C: the stage emptied, played back: the
+         * stage holds the note again */
+        lp_select(2);
+        home_key(op6);
+        key(UI_WHITE[12], 1); key(UI_WHITE[12], 0);
+        tap(B_REC);
+        if (ui_top()) tap(B_OCTP);
+        tap(B_PLAY); run(300);
+        int pl = lp_here();
+        key(UI_WHITE[0], 1); run(300); key(UI_WHITE[0], 0); run(300);
+        int has = store_stage(0) != 0;
+        tap(B_PLAY); run(100);
+        home_key(op6);
+        n = au2_ids(12, ids, 64);
+        snprintf(msg, sizeof msg, "ACTIONS: LOOPS' PLAY (%d), a stage key (the stage %d), PLAY again: %d actions %d %d %d %d", pl, has, n,
+                 ids[0], ids[1], ids[2], ids[3]);
+        check(pl && has && n == 4 && ids[0] == A_PLAY && ids[1] == A_STAGE_NOTE_ON && ids[2] == A_STAGE_NOTE_OFF && ids[3] == A_STOP_TO_START,
+              msg);
+        home_key(22);
+        act(A_STAGE_CLEAR, 0, 0);
+        int emptied = store_stage(0) == 0;
+        home_key(op6);
+        tap(B_PLAY);
+        check(wait_toast("AUTOMATION 0C PLAYED", 8000) >= 0, "ACTIONS: the LOOPS take played back: AUTOMATION 0C PLAYED");
+        run(200);                                       /* (the stop taken by the player) */
+        snprintf(msg, sizeof msg, "ACTIONS: ... the stage emptied (%d), then holding the note again (%d), the loops stopped (%d)", emptied,
+                 store_stage(0) != 0, !lp_here());
+        check(emptied && store_stage(0) != 0 && !lp_here(), msg);
+        act(A_STAGE_CLEAR, 0, 0);
+        /* the loop edits as actions: CUT / UNCUT, MOVE, ALL OFF / ON, a property, a set stored and deleted */
+        uint8_t c4[2] = {0, 4}, m01[2] = {0, 1}, s0[2] = {0x77, 1}, d0[1] = {0x77};
+        int a1 = act(A_LOOP_CUT, c4, 2), a2 = act(A_LOOP_UNCUT, c4, 1), a3 = act(A_LOOP_UNCUT, c4, 1);
+        int a4 = act(A_LOOP_MOVE, m01, 2), a5 = act(A_LOOPS_ALL_OFF, 0, 0), a6 = act(A_LOOPS_ALL_OFF, 0, 0), a7 = act(A_LOOPS_ALL_ON, 0, 0);
+        int a8 = act_field(REC_LOOPS, 0, AF_PROPS, LPF_TEMPO, loops_tempo()), a9 = act_field(REC_LOOPS, 0, AF_PROPS, LPF_TEMPO, 0x90);
+        int t9 = loops_tempo();
+        int b1 = act(A_SET_STORE, s0, 2), b2 = act(A_SET_STORE, s0, 2), b3 = act(A_SET_DELETE, d0, 1), b4 = act(A_SET_DELETE, d0, 1);
+        snprintf(msg, sizeof msg, "ACTIONS: LOOPS' edits: CUT %d, UNCUT %d then %d, MOVE %d, ALL OFF %d then %d, ALL ON %d; TEMPO as it "
+                 "is %d, 90 %d (%X); SET_STORE new %d, again %d; SET_DELETE %d then %d", a1, a2, a3, a4, a5, a6, a7, a8, a9, t9, b1,
+                 b2, b3, b4);
+        check(a1 == ACT_OK && a2 == ACT_OK && a3 == ACT_SKIP && a4 == ACT_OK && a5 == ACT_OK && a6 == ACT_SKIP && a7 == ACT_OK &&
+              a8 == ACT_SKIP && a9 == ACT_OK && t9 == 0x90 && b1 == ACT_OK && b2 == ACT_NOTMET && b3 == ACT_OK && b4 == ACT_NOTMET, msg);
+        lp_none();
+        ui_edit_revert(REC_LOOPS, 0, 0);
+        loops_revert();
+        loops_changed(1);
+    }
+    /* INSTRUMENTS' actions, made directly (none needs the screen): a cartridge made, renamed, a slot made, named, copied,
+     * pasted, moved, deleted, added to FAVORITES and taken out; the cartridge cloned; both deleted */
+    {
+        char nm[16];
+        int nc = ins_free_cart(), r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15;
+        uint8_t mk[2] = {REC_DX7, (uint8_t)nc}, rn[14] = {(uint8_t)nc, 0xFF, 'T', 'E', 'S', 'T', ' ', 'C', 'A', 'R', 'T'};
+        uint8_t in[3] = {(uint8_t)nc, 0, 0}, sn[14] = {(uint8_t)nc, 0, 'B', 'R', 'A', 'S', 'S'}, ps[2] = {(uint8_t)nc, 5};
+        uint8_t mv[4] = {(uint8_t)nc, 5, 7, 0}, dl[4] = {(uint8_t)nc, 7, 7, 0};
+        r1 = act(A_CARTRIDGE_NEW, mk, 2); r2 = act(A_CARTRIDGE_NEW, mk, 2);
+        r3 = act(A_RENAME, rn, 14);
+        int cn = ui_cart_name((uint8_t)nc, nm) && !strcmp(nm, "TEST CART");
+        r4 = act(A_SLOTS_INIT, in, 3); r5 = act(A_RENAME, sn, 14);
+        int sl = ui_inst_name((uint16_t)(nc << 8), nm) && !strcmp(nm, "BRASS");
+        r6 = act(A_SLOTS_COPY, in, 3); r7 = act(A_SLOTS_PASTE, ps, 2);
+        int p5 = ui_inst_name((uint16_t)(nc << 8 | 5), nm) && !strcmp(nm, "BRASS");
+        r8 = act(A_SLOTS_MOVE, mv, 4); r9 = act(A_SLOTS_MOVE, mv, 4);
+        int m7 = ui_inst_name((uint16_t)(nc << 8 | 7), nm) && !ui_inst_name((uint16_t)(nc << 8 | 5), nm);
+        r10 = act(A_SLOTS_DELETE, dl, 4);
+        int d7 = !ui_inst_name((uint16_t)(nc << 8 | 7), nm);
+        r11 = act(A_FAV_ADD, in, 3); r12 = act(A_FAV_ADD, in, 3); r13 = act(A_FAV_REMOVE, in, 3);
+        int nc2 = ins_free_cart();
+        uint8_t cl[2] = {(uint8_t)nc, (uint8_t)nc2}, d2[2] = {(uint8_t)nc2, 0}, d1[2] = {(uint8_t)nc, 0};
+        r14 = act(A_CARTRIDGE_CLONE, cl, 2);
+        int c2 = ui_cart_name((uint8_t)nc2, nm) && !strcmp(nm, "TEST CART 2");
+        r15 = act(A_CARTRIDGE_DELETE, d2, 2) | act(A_CARTRIDGE_DELETE, d1, 2) << 4;
+        snprintf(msg, sizeof msg, "ACTIONS: INSTRUMENTS' NEW %d then %d, RENAME %d (%d), INIT %d, RENAME %d (%d), COPY %d PASTE %d (%d), "
+                 "MOVE %d then %d (%d), DELETE %d (%d), FAV_ADD %d then %d, REMOVE %d, CLONE %d (%d), DELETE both %02X", r1, r2, r3, cn, r4,
+                 r5, sl, r6, r7, p5, r8, r9, m7, r10, d7, r11, r12, r13, r14, c2, r15);
+        check(r1 == ACT_OK && r2 == ACT_NOTMET && r3 == ACT_OK && cn && r4 == ACT_OK && r5 == ACT_OK && sl && r6 == ACT_OK && r7 == ACT_OK &&
+              p5 && r8 == ACT_OK && r9 == ACT_NOTMET && m7 && r10 == ACT_OK && d7 && r11 == ACT_OK && r12 == ACT_SKIP && r13 == ACT_OK &&
+              r14 == ACT_OK && c2 && r15 == 0 && !ins_kind((uint8_t)nc) && !ins_kind((uint8_t)nc2), msg);
+        ui_edit_revert(REC_FAV, UI_FB, 0);
+        ui_edit_revert(REC_DX7, (uint8_t)nc, 0);
+        ui_edit_revert(REC_DX7, (uint8_t)nc2, 0);
+    }
+    /* SONGS' and PLAYBACK's actions, made directly: a song made with a new pattern, renamed, its properties, its order
+     * changed, a pattern made and one cloned, the song cloned and moved, the order's edit mode dropped, the play mode,
+     * the speed and the volume of a song playing; both songs deleted */
+    {
+        ui_song_t s;
+        player_state_t st;
+        int sn = ui_free_song(), pf = rec_free_pattern(), q[32], k = 0;
+        uint8_t nw[3] = {0xFF, (uint8_t)sn, (uint8_t)pf}, rn[17] = {(uint8_t)sn, 'A', 'C', 'T', ' ', 'S', 'O', 'N', 'G'};
+        q[k++] = act(A_SONG_NEW, nw, 3); q[k++] = act(A_SONG_NEW, nw, 3);
+        q[k++] = act(A_SONG_RENAME, rn, 17);
+        int nm = ui_song((uint8_t)sn, &s) && !strncmp(s.name, "ACT SONG", 8) && s.npos == 1 && s.order[0] == pf;
+        q[k++] = act_field(REC_SONG, sn, AF_PROPS, 15, 3); q[k++] = act_field(REC_SONG, sn, AF_PROPS, 15, 3);
+        q[k++] = act_field(REC_SONG, sn, AF_PROPS, 15, 17); q[k++] = act_field(REC_SONG, sn, AF_PROPS, 12, 140);
+        int pr = ui_song((uint8_t)sn, &s) && s.rpb == 3 && s.tempo == 140;
+        int p4 = rec_free_pattern();
+        uint8_t pn[3] = {(uint8_t)p4, 4, 31};
+        q[k++] = act(A_PATTERN_NEW, pn, 3);
+        int pc = rec_free_pattern();
+        uint8_t cl[2] = {(uint8_t)p4, (uint8_t)pc};
+        q[k++] = act(A_PATTERN_CLONE, cl, 2);
+        int pt = ui_pattern_tracks((uint8_t)p4) == 4 && ui_pattern_rows((uint8_t)p4) == 32 && ui_pattern_rows((uint8_t)pc) == 32;
+        uint8_t o1[4] = {(uint8_t)sn, SO_INSERT, 0, 0}, o2[4] = {(uint8_t)sn, SO_SET, 1, (uint8_t)p4},
+                o3[4] = {(uint8_t)sn, SO_AFTER, 0, (uint8_t)pc}, o4[4] = {(uint8_t)sn, SO_REMOVE, 2, 0}, o5[4] = {(uint8_t)sn, SO_SET, 5, 0};
+        q[k++] = act(A_SONG_ORDER, o1, 4); q[k++] = act(A_SONG_ORDER, o2, 4); q[k++] = act(A_SONG_ORDER, o2, 4);
+        q[k++] = act(A_SONG_ORDER, o3, 4); q[k++] = act(A_SONG_ORDER, o4, 4); q[k++] = act(A_SONG_ORDER, o5, 4);
+        int od = ui_song((uint8_t)sn, &s) && s.npos == 2 && s.order[0] == pf && s.order[1] == pc;
+        /* the order's edit mode: a pattern made and the order changed in it, dropped */
+        uint8_t eb[2] = {AE_SONG_ORDER, (uint8_t)sn}, ed[2] = {AE_SONG_ORDER, 0};
+        int pd = rec_free_pattern();
+        uint8_t pn2[3] = {(uint8_t)pd, 8, 63}, o6[4] = {(uint8_t)sn, SO_AFTER, 1, (uint8_t)pd};
+        q[k++] = act(A_EDIT_BEGIN, eb, 2); q[k++] = act(A_PATTERN_NEW, pn2, 3); q[k++] = act(A_SONG_ORDER, o6, 4);
+        int in = ui_song((uint8_t)sn, &s) && s.npos == 3;
+        q[k++] = act(A_EDIT_END, ed, 2);
+        int dr = ui_song((uint8_t)sn, &s) && s.npos == 2 && s.order[1] == pc && !ui_pattern_rows((uint8_t)pd);
+        int s2 = ui_free_song();
+        uint8_t sc[2] = {(uint8_t)sn, (uint8_t)s2}, mv[2] = {(uint8_t)s2, (uint8_t)sn};
+        q[k++] = act(A_SONG_CLONE, sc, 2);
+        int c2 = ui_song((uint8_t)s2, &s) && !strncmp(s.name, "ACT SONG 2", 10);
+        q[k++] = act(A_SONG_MOVE, mv, 2);
+        int m2 = ui_song((uint8_t)sn, &s) && !strncmp(s.name, "ACT SONG 2", 10);
+        uint8_t m1[1] = {1}, m0[1] = {0};
+        q[k++] = act(A_SONGS_PLAY_MODE, m1, 1); q[k++] = act(A_SONGS_PLAY_MODE, m1, 1); q[k++] = act(A_SONGS_PLAY_MODE, m0, 1);
+        home_key(UI_BLACK[7]); run(100);               /* (LOOPS left: the song played) */
+        ui_play_song(0xA0, 0);
+        run(300);
+        uint8_t sp[3] = {0, 0x80, 1}, sp1[3] = {0, 0, 1}, v6[1] = {(uint8_t)-6}, v0[1] = {0}, v9[1] = {9};
+        q[k++] = act(A_SONG_SPEED, sp, 3); q[k++] = act(A_SONG_VOLUME, v6, 1); q[k++] = act(A_SONG_VOLUME, v9, 1);
+        run(100);
+        ui_player_state(&st);
+        int sv = st.tempo_share == 0x18000u && st.vol_db == -6;
+        act(A_SONG_SPEED, sp1, 3); act(A_SONG_VOLUME, v0, 1);
+        player_stop(); run(200);
+        uint8_t d1[2] = {(uint8_t)sn, 1}, d2[2] = {(uint8_t)s2, 1};
+        q[k++] = act(A_SONG_DELETE, d1, 2); q[k++] = act(A_SONG_DELETE, d2, 2); q[k++] = act(A_SONG_DELETE, d2, 2);
+        static const int8_t WANT[] = {ACT_OK, ACT_NOTMET, ACT_OK, ACT_OK, ACT_SKIP, ACT_NOTMET, ACT_OK, ACT_OK, ACT_OK, ACT_OK,
+                                      ACT_OK, ACT_SKIP, ACT_OK, ACT_OK, ACT_NOTMET, ACT_OK, ACT_OK, ACT_OK, ACT_OK, ACT_OK, ACT_OK,
+                                      ACT_OK, ACT_SKIP, ACT_OK, ACT_OK, ACT_OK, ACT_NOTMET, ACT_OK, ACT_OK, ACT_NOTMET};
+        char got[80] = "";
+        int all = k == (int)sizeof WANT;
+        for (int i = 0; i < k; i++) { all &= q[i] == WANT[i]; snprintf(got + strlen(got), sizeof got - strlen(got), "%d", q[i]); }
+        char mb[512];
+        snprintf(mb, sizeof mb, "ACTIONS: SONGS', PLAYBACK's (what %d %d): %s (%d), name %d, properties %d, patterns %d, order %d, "
+                 "edit mode %d then dropped %d, CLONE %d, MOVE %d, speed and volume %d (%X, %d), all gone %d", st.what, st.playing, got, k, nm, pr, pt, od,
+                 in, dr, c2, m2, sv, st.tempo_share, st.vol_db, !ui_song((uint8_t)sn, &s) && !ui_song((uint8_t)s2, &s));
+        check(all && nm && pr && pt && od && in && dr && c2 && m2 && sv && !ui_song((uint8_t)sn, &s) && !ui_song((uint8_t)s2, &s), mb);
+        ui_edit_revert(REC_SONG, (uint8_t)sn, 0); ui_edit_revert(REC_SONG, (uint8_t)s2, 0);
+        for (int p = 0; p < 4; p++) ui_edit_revert(REC_PATTERN, (uint8_t)(p == 0 ? pf : p == 1 ? p4 : p == 2 ? pc : pd), 0);
+    }
+    home_key(UI_BLACK[7]);
+    player_stop(); run(200);
+    for (int s = 0xA0; s < 0x100; s++) ui_edit_revert(REC_AUTO, 0, (uint8_t)s);
+    ua_record_actions(0);
+    home_key(UI_BLACK[7]);
+    run(300);
+}
+
+/* the groups' leftovers as actions: the EDITOR's PLAY and its pause, KEYS_PROPS (the keys' song's TEMPO and SWING as
+ * the song's properties), FUSION_NEW and a FUSION's pattern (FIELD_SET), a slot's AUTO LEVEL as the FIELD_SET of its
+ * LEVEL, the eraser (STAGE_ERASE) recorded and played back */
+static void test_auto_leftovers(void)
+{
+    int op6 = UI_BLACK[5], ids[64], n;
+    char msg[300];
+    player_state_t ps;
+    ui_song_t s;
+    player_stop(); run(100);
+    ua_record_actions(1);
+    /* the EDITOR: PLAY (its pattern looped from the cursor's row), PLAY again (paused); played back on the EDITOR */
+    home_key(3);
+    check(screen_is("EDITOR"), "LEFTOVERS: (the EDITOR)");
+    { uint8_t r0[1] = {0}; act(A_EDITOR_REC, r0, 1); }  /* (REC off: PLAY loops the pattern) */
+    home_key(op6);
+    key(UI_WHITE[10], 1); key(UI_WHITE[10], 0);         /* (slot 0A) */
+    tap(B_REC);
+    if (ui_top()) tap(B_OCTP);
+    tap(B_PLAY); run(400);
+    ui_player_state(&ps);
+    int pl = ps.playing && ps.what == PL_LOOP;
+    tap(B_PLAY); run(200);
+    ui_player_state(&ps);
+    int pa = !ps.playing;
+    home_key(op6);
+    n = au2_ids(10, ids, 64);
+    snprintf(msg, sizeof msg, "LEFTOVERS: the EDITOR's PLAY (%d) and its pause (%d): %d actions %d %d", pl, pa, n, ids[0], ids[1]);
+    check(pl && pa && n == 2 && ids[0] == A_PLAY && ids[1] == A_PAUSE, msg);
+    player_stop(); run(200);
+    home_key(3);
+    home_key(op6);
+    tap(B_PLAY);
+    run(200);
+    ui_player_state(&ps);
+    int pl2 = ps.playing && ps.what == PL_LOOP;    check(wait_toast("AUTOMATION 0A PLAYED", 5000) >= 0, "LEFTOVERS: ... played back: AUTOMATION 0A PLAYED");
+    run(100);                                           /* (its last action's pause taken by the player) */
+    ui_player_state(&ps);
+    snprintf(msg, sizeof msg, "LEFTOVERS: ... the EDITOR's pattern looped (%d), then paused (on the EDITOR %d, playing %d, what %d)",
+             pl2, screen_is("EDITOR"), ps.playing, ps.what);
+    check(screen_is("EDITOR") && pl2 && !ps.playing && ps.what == PL_LOOP, msg);
+    home_key(UI_BLACK[7]);                              /* (STATUS: PLAY resumes the paused loop, a resume of F8) */
+    tap(B_PLAY); run(200);
+    ui_player_state(&ps);
+    check(ps.playing && ps.what == PL_LOOP, "LEFTOVERS: the EDITOR's loop paused, PLAY elsewhere resumes it");
+    player_stop(); run(200);
+    /* KEYS_PROPS: the keys' song's TEMPO and SWING, the song's properties' FIELD_SET */
+    int t0 = ui_song(UI_KEYS_SONG, &s) ? s.tempo : -1;
+    int k1 = act_field(REC_SONG, UI_KEYS_SONG, AF_PROPS, 12, t0 + 7), k2 = act_field(REC_SONG, UI_KEYS_SONG, AF_PROPS, 12, t0 + 7);
+    int t1 = ui_song(UI_KEYS_SONG, &s) ? s.tempo : -1;
+    int k3 = act_field(REC_SONG, UI_KEYS_SONG, AF_PROPS, 16, 66), sw = ui_song(UI_KEYS_SONG, &s) ? s.swing : -1;
+    snprintf(msg, sizeof msg, "LEFTOVERS: KEYS_PROPS: TEMPO %d -> %d (%d, again %d), SWING %d (%d)", t0, t1, k1, k2, sw, k3);
+    check(t0 > 0 && k1 == ACT_OK && k2 == ACT_SKIP && t1 == t0 + 7 && k3 == ACT_OK && sw == 66, msg);
+    ui_edit_revert(REC_SONG, UI_KEYS_SONG, 0);
+    /* FUSION_NEW: an empty FUSION slot, a new pattern filled with an instrument; its pattern changed as a FIELD_SET */
+    {
+        uint8_t sb[128];
+        int fs = -1, fp = rec_free_pattern(), other = -1;
+        for (int k = 0; k < 128 && fs < 0; k++) if (!ins_slot_bytes(FUS, k, sb)) fs = k;
+        uint8_t fa[6] = {FUS, (uint8_t)fs, 1, 0xF0, 0, (uint8_t)fp};
+        int f1 = act(A_FUSION_NEW, fa, 6), f2 = act(A_FUSION_NEW, fa, 6);
+        int made = ins_slot_bytes(FUS, fs, sb) && sb[0] == fp && ui_pattern_rows((uint8_t)fp) == 128;
+        uint8_t nums[256];
+        int np = ui_patterns(nums, 256);
+        for (int i = 0; i < np && other < 0; i++) if (nums[i] != fp) other = nums[i];
+        int f3 = act_field(REC_FUSION, FUS, fs, 0, other), f4 = act_field(REC_FUSION, FUS, fs, 0, other);
+        int on = ins_slot_bytes(FUS, fs, sb) && sb[0] == other;
+        snprintf(msg, sizeof msg, "LEFTOVERS: FUSION_NEW in slot %d, pattern %02X (%d, again %d: %d), its pattern as FIELD_SET (%d, "
+                 "again %d: %d)", fs, fp, f1, f2, made, f3, f4, on);
+        check(fs >= 0 && fp >= 0 && f1 == ACT_OK && f2 == ACT_NOTMET && made && f3 == ACT_OK && f4 == ACT_SKIP && on, msg);
+        ui_edit_revert(REC_FUSION, FUS, 0);
+        ui_edit_revert(REC_PATTERN, (uint8_t)fp, 0);
+    }
+    /* a slot's AUTO LEVEL recorded as the FIELD_SET of its LEVEL */
+    {
+        uint8_t carts[256], s0[128];
+        int nc = ui_carts(carts, 256), sc = -1;
+        int8_t want;
+        for (int i = 0; i < nc && sc < 0; i++) if (ins_kind(carts[i]) == REC_SAMPLER && !ins_builtin(carts[i])) sc = carts[i];
+        ui_level_measure((uint8_t)sc, 0, &want);
+        ins_slot_bytes((uint8_t)sc, 0, s0);
+        ins_prm_t lp = {0, 0, (uint16_t)ins_level_pos(REC_SAMPLER), 8, PK_LEVEL, -128, 127, 0};
+        ins_set(s0, &lp, want + 8);
+        ins_put_slot((uint8_t)sc, 0, s0);
+        ui_set_inst((uint16_t)(sc << 8));
+        home_key(5);
+        home_key(op6);
+        key(UI_WHITE[11], 1); key(UI_WHITE[11], 0);     /* (slot 0B) */
+        tap(B_REC);
+        if (ui_top()) tap(B_OCTP);
+        tap(B_SEL);
+        menu_to("AUTO LEVEL");
+        press(B_SEL); release(B_SEL);
+        run(600);
+        int lv = level_of((uint8_t)sc, 0);
+        home_key(op6);
+        n = au2_ids(11, ids, 64);
+        snprintf(msg, sizeof msg, "LEFTOVERS: AUTO LEVEL of a slot (LEVEL %d, wanted %d): %d actions, the first %d", lv, want, n, n ? ids[0] : -1);
+        check(lv == want && n == 1 && ids[0] == A_FIELD_SET, msg);
+        ui_edit_revert(REC_SAMPLER, (uint8_t)sc, 0);
+    }
+    /* the eraser: LFO held, ALGORITHM over rows 2-5 (3 and 4 erased), recorded; the note at 4 put back, played back */
+    {
+        static const int k4[1] = {11};
+        lp_fresh(64, 120);
+        sg_empty();
+        lp_to(4); lfo_chord(k4, 1, 1);
+        lp_to(2);
+        home_key(op6);
+        key(UI_WHITE[12], 1); key(UI_WHITE[12], 0);     /* (slot 0C) */
+        tap(B_REC);
+        if (ui_top()) tap(B_OCTP);
+        check(screen_is("LOOPS") && ua_state() == 1, "LEFTOVERS: (recording slot 0C on LOOPS)");
+        press(B_LFO); turn(K_ALG, 3); release(B_LFO); run(100);
+        int gone = sg_note(4, 0) < 0, at = lp_cur(5);
+        home_key(op6);
+        n = au2_ids(12, ids, 64);
+        snprintf(msg, sizeof msg, "LEFTOVERS: the eraser (row 4 erased %d, at %d): %d actions, STAGE_ERASE %d", gone, at, n,
+                 au2_count(ids, n, A_STAGE_ERASE));
+        check(gone && at == 5 && n == 3 && au2_count(ids, n, A_STAGE_ERASE) == 3, msg);
+        home_key(22);
+        lp_to(4); lfo_chord(k4, 1, 1);
+        lp_to(2);
+        check(sg_is_note(4, 0), "LEFTOVERS: (the note at 4 put back)");
+        home_key(op6);
+        tap(B_PLAY);
+        check(wait_toast("AUTOMATION 0C PLAYED", 5000) >= 0, "LEFTOVERS: the eraser played back: AUTOMATION 0C PLAYED");
+        snprintf(msg, sizeof msg, "LEFTOVERS: ... on LOOPS (%d): row 4 erased again (%d), the play position at 5 (%d)",
+                 screen_is("LOOPS"), sg_note(4, 0), lp_cur(5));
+        check(screen_is("LOOPS") && sg_note(4, 0) < 0 && lp_cur(5) == 5, msg);
+        sg_empty();
+    }
+    /* the pattern recorder's REC: STAGE_PATTERN, recorded; the stage emptied and the recorder's pattern changed, played back */
+    {
+        char want[600];
+        lp_fresh(64, 120);
+        sg_empty();
+        home_key(op6);
+        key(UI_WHITE[13], 1); key(UI_WHITE[13], 0);     /* (slot 0D) */
+        tap(B_REC);
+        if (ui_top()) tap(B_OCTP);
+        arp_rec();
+        int opened = pr_open();
+        memset(lp_pr.on, 0, sizeof lp_pr.on);
+        memset(lp_pr.tie, 0, sizeof lp_pr.tie);
+        lp_pr.on[0] = 1 | 1u << 4;
+        lp_pr.tie[0] = 1u << 1;
+        lp_pr.on[1] = 1u << 2;
+        lp_pr.note[0] = 60;
+        lp_pr.note[1] = 67;
+        lp_pr.len = 8;
+        lp_pr.nlen = LPN_1_16;
+        tap(B_REC); run(600);
+        snprintf(want, sizeof want, "%s", sg_notes());
+        int put = !pr_open() && staged() && lp_toast("PATTERN ON THE STAGE");
+        home_key(op6);
+        n = au2_ids(13, ids, 64);
+        snprintf(msg, sizeof msg, "LEFTOVERS: the pattern recorder's REC (opened %d, put %d: %.120s): %d actions, STAGE_PATTERN %d", opened, put,
+                 want, n, au2_count(ids, n, A_STAGE_PATTERN));
+        check(opened && put && want[0] && n == 1 && ids[0] == A_STAGE_PATTERN, msg);
+        home_key(22);
+        sg_empty();
+        lp_pr.on[0] = 1u << 3;                          /* (the recorder's own pattern changed: the action carries its own) */
+        lp_pr.note[0] = 50;
+        check(!staged(), "LEFTOVERS: (the stage emptied)");
+        home_key(op6);
+        tap(B_PLAY);
+        check(wait_toast("AUTOMATION 0D PLAYED", 5000) >= 0, "LEFTOVERS: STAGE_PATTERN played back: AUTOMATION 0D PLAYED");
+        snprintf(msg, sizeof msg, "LEFTOVERS: ... the same notes on the stage (%.120s), the recorder's own kept (%d)", sg_notes(),
+                 lp_pr.note[0]);
+        check(screen_is("LOOPS") && !strcmp(sg_notes(), want) && lp_pr.note[0] == 50 && lp_pr.on[0] == 1u << 3, msg);
+        sg_empty();
+    }
+    /* an ACTIONS slot playing on AUTOMATIONS: REC refused (ONE AUTOMATION AT A TIME), the playback going on; an end of what
+     * it never began skipped (the CUT the player's own: CUT_BEGIN skipped, its CUT_END too, played to the end); CLEAR of
+     * the slot playing stops it first */
+    {
+        player_stop(); run(200);
+        home_key(UI_BLACK[7]);
+        home_key(op6);
+        key(UI_WHITE[9], 1); key(UI_WHITE[9], 0);       /* (slot 09) */
+        tap(B_REC);
+        if (ui_top()) tap(B_OCTP);
+        tap(B_PLAY); run(2500);
+        tap(B_HOME); press(B_REC); run(300); release(B_REC); run(200);
+        tap(B_PLAY); run(200);
+        home_key(op6);
+        n = au2_ids(9, ids, 64);
+        snprintf(msg, sizeof msg, "LEFTOVERS: (slot 09: PLAY, CUT, PAUSE: %d actions)", n);
+        check(n == 4 && ids[1] == A_CUT_BEGIN && ids[2] == A_CUT_END, msg);
+        player_stop(); run(200);
+        tap(B_PLAY); run(500);
+        int playing = ua_state() == 2;
+        home_key(op6);                                  /* (it plays where AUTOMATIONS was opened from: opened again) */
+        tap(B_REC); run(50);
+        int refused = lp_toast("ONE AUTOMATION AT A TIME") && ua_state() == 2 && !ui_top();
+        int played = wait_toast("AUTOMATION 09 PLAYED", 6000) >= 0;
+        snprintf(msg, sizeof msg, "LEFTOVERS: REC while an ACTIONS slot plays: refused (%d, playing %d), it plays on to its end (%d)",
+                 refused, playing, played);
+        check(playing && refused && played, msg);
+        player_stop(); run(200);
+        ui_cut(1); run(50);                             /* (the player's own CUT, held) */
+        home_key(op6);
+        tap(B_PLAY);
+        int went = wait_toast("AUTOMATION 09 PLAYED", 6000) >= 0;
+        player_state_t ps2;
+        ui_player_state(&ps2);
+        snprintf(msg, sizeof msg, "LEFTOVERS: the player's CUT held: CUT_BEGIN and its CUT_END skipped, played to the end (%d), "
+                 "the CUT still the player's (%d)", went, ps2.hushed);
+        check(went && ps2.hushed, msg);
+        ui_cut(0); run(50);
+        player_stop(); run(200);
+        home_key(op6);
+        tap(B_PLAY); run(500);
+        int on2 = ua_state() == 2;
+        home_key(op6);
+        tap(B_SEL); menu_to("CLEAR"); tap(B_SEL); run(50);
+        if (ui_top()) tap(B_OCTP);
+        run(50);
+        snprintf(msg, sizeof msg, "LEFTOVERS: CLEAR of the slot playing: the playback stopped first (%d -> %d), cleared (%s)", on2,
+                 ua_state(), ui_toast_now() ? ui_toast_now() : "-");
+        check(on2 && ua_state() == 0 && lp_toast("AUTOMATION 09 CLEARED"), msg);
+        player_stop(); run(200);
+    }
+    home_key(UI_BLACK[7]);
+    player_stop(); run(200);
+    for (int sl = 0xA0; sl < 0x100; sl++) ui_edit_revert(REC_AUTO, 0, (uint8_t)sl);
+    ua_record_actions(0);
+    run(300);
+}
 static void test_auto_compact(void)
 {
     static au_ev_t e[3000], w[3000], r[3000];
@@ -14026,7 +14784,7 @@ static void test_auto_compact(void)
     menu_items(it, sizeof it);
     tap(B_HOME);
     snprintf(msg, sizeof msg, "AUTOMATIONS: SEL's menu RECORD, PLAY, COMPACT, CLEAR (REVERT with changes not saved: %s)", it);
-    check(!strcmp(it, "RECORD,PLAY,COMPACT,CLEAR"), msg);
+    check(!strcmp(it, "RECORD,PLAY,COMPACT,CLEAR,RECORD MODE: CONTROLS"), msg);
     tap(B_SEL); menu_to("COMPACT"); tap(B_SEL);
     shot("auto_compact");                               /* (its list) */
     menu_items(it, sizeof it);
@@ -14607,6 +15365,8 @@ int main(int argc, char **argv)
     test_plist_delete_fusion();                         /* (deletes the DRUM KIT's pattern, saved) */
     test_automations();                                 /* (saves an automation, then none again) */
     test_auto_compact();                                /* (saves) */
+    test_auto_actions();
+    test_auto_leftovers();
     test_auto_home();                                   /* (saves, every slot empty again) */
     test_auto_home_rec();                               /* (saves, every slot empty again) */
     test_factory_reset();                               /* (last: erases the user area) */

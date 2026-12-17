@@ -225,15 +225,34 @@ def write_builtin(out_dir, builtin, lic):
              " * and source: demo-disk/CREDITS.md. */",
              "#include \"store/builtin.h\"", ""]
     table = []
+    packs = pack_builtin(builtin)
+    for kind, (tmpl, _) in sorted(packs.items()):
+        lines.append(f"static const uint8_t bi_t_{kind:02x}[{len(tmpl)}] = {{   /* its kind's commonest slot */")
+        for i in range(0, len(tmpl), 16):
+            lines.append("    " + ", ".join(f"0x{x:02x}" for x in tmpl[i:i + 16]) + ",")
+        lines.append("};")
     for kind, num, sub, payload in sorted(builtin, key=lambda f: (f[0], f[1], f[2])):
         name = f"bi_{kind:02x}_{num:02x}_{sub:x}"
-        lines.append(f"static const uint8_t {name}[{len(payload)}] __attribute__((aligned(4))) = {{")
-        for i in range(0, len(payload), 16):
-            lines.append("    " + ", ".join(f"0x{x:02x}" for x in payload[i:i + 16]) + ",")
+        packed = packs[kind][1].get((num, sub)) if kind in packs else None
+        data = payload[:BI_HEAD] if packed else payload
+        lines.append(f"static const uint8_t {name}[{len(data)}] __attribute__((aligned(4))) = {{")
+        for i in range(0, len(data), 16):
+            lines.append("    " + ", ".join(f"0x{x:02x}" for x in data[i:i + 16]) + ",")
         lines.append("};")
+        extra = ", 0"
+        if packed:
+            pk, at = packed
+            lines.append(f"static const uint8_t {name}_pk[{len(pk)}] = {{")
+            for i in range(0, len(pk), 16):
+                lines.append("    " + ", ".join(f"0x{x:02x}" for x in pk[i:i + 16]) + ",")
+            lines.append("};")
+            lines.append(f"static const uint16_t {name}_at[{len(at)}] = {{" + ", ".join(str(a) for a in at) + "};")
+            lines.append(f"static const builtin_pk_t {name}_k = {{{name}_pk, {name}_at, bi_t_{kind:02x}, "
+                         f"{len(packs[kind][0])}}};")
+            extra = f", &{name}_k"
         what = {R.KIND_DX7: "DX7", R.KIND_JUNO: "Juno-106", R.KIND_TB303: "TB-303", R.KIND_FUSION: "FUSION",
                 R.KIND_CHIP: "CHIP", R.KIND_FAVORITES: "FAVORITES", R.KIND_PATTERN: "pattern"}[kind]
-        table.append(f"    {{0x{kind:02x}, 0x{num:02x}, {sub}, {R.VERSION[kind]}, {len(payload)}, {name}}},"
+        table.append(f"    {{0x{kind:02x}, 0x{num:02x}, {sub}, {R.VERSION[kind]}, {len(payload)}, {name}{extra}}},"
                      f"  /* {what} {num:02X}{'' if kind != R.KIND_PATTERN else ' part %d' % sub} */")
     lines += ["", "const builtin_rec_t builtin_recs[] = {"] + table + ["};",
               f"const int builtin_count = {len(table)};", ""]
@@ -243,7 +262,65 @@ def write_builtin(out_dir, builtin, lic):
     if not out.exists() or out.read_text(encoding="ascii") != text:
         out.write_text(text, encoding="ascii")
     size = sum(len(p) for *_, p in builtin)
-    print(f"pack: {out}: {len(table)} built-in records, {size:,} B")
+    packed = sum(len(t) for t, _ in packs.values()) + sum(
+        BI_HEAD + len(pk) + 2 * len(at) for _, recs in packs.values() for pk, at in recs.values()) + sum(
+        len(p) for k, n, s, p in builtin if k not in packs or (n, s) not in packs[k][1])
+    print(f"pack: {out}: {len(table)} built-in records, {size:,} B, {packed:,} B packed")
+
+
+BI_HEAD = 10        # a cartridge's bytes before its slots (its name, its slots' count)
+BI_PACKED = (R.KIND_DX7, R.KIND_JUNO, R.KIND_TB303, R.KIND_CHIP)
+
+
+def bi_unslot(pk, at, tmpl, s):
+    """slot s of a packed cartridge (as store/builtin.h's bi_slot reads it)"""
+    sz = len(tmpl)
+    mb = (sz + 7) // 8
+    p = at[s]
+    d = p + mb
+    out = bytearray(tmpl)
+    for i in range(sz):
+        if pk[p + i // 8] >> (i % 8) & 1:
+            out[i] = pk[d]
+            d += 1
+    return bytes(out)
+
+
+def pack_builtin(builtin):
+    """the built-in cartridges packed (store/builtin.h): {kind: (its commonest slot, {(num, sub): (pk, at)})}. Each
+    slot: a mask, a bit a byte (set: the byte follows, else the commonest slot's), then those bytes; at: where each
+    slot starts (so the firmware reads a slot's bytes without walking those before it). Each one unpacked again and
+    checked."""
+    from collections import Counter
+    packs = {}
+    for kind in BI_PACKED:
+        sz = R.SLOT[kind][1]
+        recs = [(n, s, p) for k, n, s, p in builtin if k == kind]
+        slots = [p[BI_HEAD + i * sz:BI_HEAD + (i + 1) * sz] for n, s, p in recs for i in range(p[9])]
+        if not slots:
+            continue
+        tmpl = bytes(Counter(x[i] for x in slots).most_common(1)[0][0] for i in range(sz))
+        out = {}
+        for n, s, p in recs:
+            if len(p) != BI_HEAD + sz * p[9]:
+                raise SystemExit(f"pack: built-in {kind:02X}:{n:02X}: {len(p)} B, not its slots'")
+            pk, at = bytearray(), []
+            for i in range(p[9]):
+                at.append(len(pk))
+                x = p[BI_HEAD + i * sz:BI_HEAD + (i + 1) * sz]
+                mask = bytearray((sz + 7) // 8)
+                for j in range(sz):
+                    if x[j] != tmpl[j]:
+                        mask[j // 8] |= 1 << (j % 8)
+                pk += mask + bytes(x[j] for j in range(sz) if x[j] != tmpl[j])
+            if len(pk) > 0xFFFF:
+                raise SystemExit(f"pack: built-in {kind:02X}:{n:02X}: packed past 64 KB")
+            for i in range(p[9]):
+                if bi_unslot(pk, at, tmpl, i) != p[BI_HEAD + i * sz:BI_HEAD + (i + 1) * sz]:
+                    raise SystemExit(f"pack: built-in {kind:02X}:{n:02X} slot {i}: unpacked wrong")
+            out[(n, s)] = (bytes(pk), at)
+        packs[kind] = (tmpl, out)
+    return packs
 
 
 # ------------------------------------------------------------------------------------------- check ---

@@ -100,7 +100,7 @@ FM-1").
   instrument, so LOOPS loads a track as a loop; 4 voices at most; tracks 1-4 the kick, hats, bass, hook in
   all twelve; all in A minor but WORLD LOOP's flute, nine at 120-128 BPM, TRANCE LOOP (psytrance) at 140,
   HIP-HOP LOOP at 86 and DNB LOOP at 172 for SYNC's half and double); no LOOPS record. **Its synth instruments are built into the firmware** (settled 2026-10-10,
-  `specs/proposals/202610102045-builtin.md`: the DX7s, JUNO-106, CHIPTUNE and TB-303, 36 KB, in FWS, the
+  `specs/proposals/202610102045-builtin.md`: the DX7s, JUNO-106, CHIPTUNE and TB-303, 36 KB, 21 KB packed, in FWS, the
   firmware space); the songs, patterns, sampler cartridges, samples and FUSION are an uploaded disk in the user
   area. Everything in FWS (the firmware slot) is edited as anything else, its
   changes saved in the user area (a built-in's under its own number, found first; BACK TO BUILT-IN drops
@@ -150,7 +150,7 @@ The layout in full, with what is committed: `specs/layout.md`.
 | `README.md` | for users: what PT/FM is, the folders, the licence |
 | `CHANGELOG.md` | what changes from version to version, an entry a change with its kind first (FEATURE, CHANGE, BUG, REMOVED): the top section, Next version, since the last release (at a release, that release's) |
 | `LICENSE` | GPL-3.0-only |
-| `fmhub.json` | the firmware's card in The Firmware Hub's catalogue of FM-1 firmwares, read from `main` every three hours: its nine fields only (another field voids the file); `what` plain English, no links, 300 characters at most; `image` a path in the repository, `site/img/card.png`, made by `site/tools/images.py card` from `site/screens/playback-acid.png` (`site/tools/shots.sh`; renaming it breaks the card) |
+| `fmhub.json` | the firmware's card in The Firmware Hub's catalogue of FM-1 firmwares, read from `main` every three hours: its ten fields only (another field voids the file); `what` plain English, no links, 300 characters at most, ending on the latest version (the hub's copy is older), changed at every release; `image` a path in the repository, `site/img/card.png`, made by `site/tools/images.py card` from `site/screens/playback-acid.png` (`site/tools/shots.sh`; renaming it breaks the card) |
 | `specs/` | the specifications, one subject per file; `specs/proposals/` the drafts; `specs/reports/` a report for each version (`<version>.md`: the work done, why and how, with its commits) |
 | `fw/` | the firmware, engine only, no data but the built-in instruments (`fw/README.md`): `core/` (`store/`, `play/`, `eng/`, `fx/`, `midi/`, `ui/`, `plat.h`, `app.c`), `device/`, `hal/`, `stub/` (the start check), `loader/` (the update loader), `tools/` (build, packager, install page, generators), `web/` (the install page's template, `seed.js`), `tests/` |
 | `emulator/` | the firmware in a browser (`specs/emulator.md`, `emulator/README.md`): the web platform, the worklet, the page, `build.py` |

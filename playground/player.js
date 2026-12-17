@@ -1246,9 +1246,9 @@ PTFM.player = (function () {
     /* switching songs rewinds (specs/ui/transport.md): another song starts from its beginning, and the
      * one left goes back to its start; the same song goes on from its place. from: a position picked to
      * start at (SONGS' ALGORITHM), its first row */
-    P.playSong = function (i, from) {
+    P.playSong = function (i, from, row) {             /* (row: of the position picked; PLAY's action) */
         const other = kept.lastSong != null && kept.lastSong !== i;
-        const k = from != null ? { pos: from, row: 0 } : other ? { pos: 0, row: 0 } : kept.song[i] || { pos: 0, row: 0 };
+        const k = from != null ? { pos: from, row: row || 0 } : other ? { pos: 0, row: 0 } : kept.song[i] || { pos: 0, row: 0 };
         kept.lastSong = i;
         start_("song", { song: i, pos: k.pos, row: k.row, breakPos: k.pos });
         if (other) kept.song = {};                          /* (start_ kept the one left's place: gone) */
@@ -1346,22 +1346,19 @@ PTFM.player = (function () {
 
     /* PLAY (specs/ui/transport.md): the screen's own thing on SONGS, the EDITOR and LOOPS, else what
      * played last. A song that is not there (all deleted) or has no positions: refused, PLAY blinks */
-    function playOrRefuse(i, from) {
-        const s = M.state.songs[i];
-        if (s && s.order.length) return P.playSong(i, from);
-        U().refuse(U().B.PLAY);
-        U().toast("NO SONG TO PLAY");
-    }
+    function playOrRefuse(i, from, mode) { PTFM.act.playSongFrom(i, from, mode); }   /* (PLAY's action; refused: NO SONG
+                                                         * TO PLAY) */
+    const actPause = () => PTFM.act.act(PTFM.act.PAUSE, [PTFM.act.target()]);
     P.playPress = function (screen) {
         const U_ = U();
         if (screen === "SONGS") {
-            if (P.playing && R && R.kind === "song" && R.song === U_.song) return P.pause();
-            P.holdMode();                                    /* (the play mode takes hold: PLAY starts the song here) */
-            return playOrRefuse(U_.song, U_.screen.playFrom ? U_.screen.playFrom() : null);   /* (ALGORITHM's position picked; the decks playing: they pause) */
+            if (P.playing && R && R.kind === "song" && R.song === U_.song) return actPause();
+            return playOrRefuse(U_.song, U_.screen.playFrom ? U_.screen.playFrom() : null, 1);   /* (the play mode takes hold:
+                                                         * PLAY starts the song here) */   /* (ALGORITHM's position picked; the decks playing: they pause) */
         }
         if (screen === "EDITOR") {
             const pat = U_.pattern;
-            if (P.playing && R && R.kind === "loop" && R.pat === pat) return P.pause();
+            if (P.playing && R && R.kind === "loop" && R.pat === pat) return actPause();
             if (P.playing && R && R.kind === "song" && P.playingPattern() === pat) {   /* hand over on the same row */
                 const h = P.at();
                 return P.playLoop(pat, h ? h.row + 1 : 0);
@@ -1369,10 +1366,10 @@ PTFM.player = (function () {
             return P.playLoop(pat, U_.editor ? U_.editor.row : 0);              /* from the cursor's row */
         }
         if (screen === "LOOPS" || screen === "DJ") return U_.screen.play();    /* the head and the first loop: LOOPS' own; DJ: both decks */
-        if (P.playing) return P.pause();
-        if (P.what === "dj") return djPlayButton();                             /* the decks played last: resumed */
-        if (P.what === "loop") return P.playLoop(kept.loop.pat);
-        if (P.what === "loops") return P.playLoops();                                   /* the loops played last (with loops or none) */
+        if (P.playing) return actPause();
+        if (P.what === "dj" || P.what === "loop" || P.what === "loops")         /* the decks, the pattern, the loops played
+                                                                                 * last: resumed */
+            return PTFM.act.act(PTFM.act.PLAY, [PTFM.act.target(), 0, 0, 2]);
         if (P.what === "song" && kept.lastSong != null && M.state.songs[kept.lastSong]) return playOrRefuse(kept.lastSong);
         return playOrRefuse(U_.song);
     };

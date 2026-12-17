@@ -38,7 +38,7 @@ show and do; these files say what is kept.
 | [ptr.md](ptr.md) | sample audio: PTR, PT/FM's lossless coding |
 | [settings.md](settings.md) | the settings record |
 | [midi.md](midi.md) | the MIDI map: MIDI learn's mappings of an outside controller onto the FM-1's controls |
-| [automations.md](automations.md) | AUTOMATIONS: 16 slots of the FM-1's controls as worked, their events bit-packed |
+| [automations.md](automations.md) | AUTOMATIONS: 16 slots, each the FM-1's controls as worked (CONTROLS, version 1) or the player's actions (ACTIONS, version 2), their events bit-packed |
 | [references.md](references.md) | what refers to what, reference updates, integrity |
 | [ram.md](ram.md) | editing, saving and RAM: the edit memory, where the RAM goes, what writing costs |
 | [blob.md](blob.md) | the data blob, seeding and converters |

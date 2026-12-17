@@ -7,7 +7,7 @@
  * arpeggiator (ui.js's, as on every screen but the EDITOR and LOOPS). */
 (function () {
     "use strict";
-    const D = PTFM.draw, F = D.F, M = PTFM.model, U = PTFM.ui, B = U.B, E = U.E, P = PTFM.player;
+    const D = PTFM.draw, F = D.F, M = PTFM.model, U = PTFM.ui, B = U.B, E = U.E, P = PTFM.player, A = PTFM.act;
     const Y0 = U.BODY_Y;
     /* the DX7's algorithms as MSFA keeps them (dsp-dx7.js has the same table): per operator, OP6
      * first, the bus it writes (bits 0-1, 0 the output), the one it reads (bits 4-5), feedback 0xc0 */
@@ -25,7 +25,9 @@
         [0xc1, 0x14, 0x04, 0x04, 0x04, 0x04], [0xc4, 0x04, 0x04, 0x04, 0x04, 0x04],
     ];
     /* fe: edit mode is a favourite's (which instrument it names), feWas the instrument at its EDIT */
-    const st = { edit: false, sess: null, mv: null, page: 0, group: 0, last: -1, mark: null, marking: false, clip: null, fe: false, feWas: null };
+    /* sess: edit mode's copy (EDIT_BEGIN's, a playback's too), kept: what it holds, to tell whether HOME drops anything */
+    const st = { edit: false, sess: null, kept: new Map(), mv: null, page: 0, group: 0, last: -1, mark: null, marking: false, clip: null,
+                 fe: false, feWas: null };
 
     /* the cursor is the current place (a favourite's in a FAVORITES cartridge); while the details show a favourite's source,
      * that instrument stands in its place (det) */
@@ -216,38 +218,45 @@
                 nv = f;
             }
             if (nv === v) return;
-            U.edit(() => { whole(ins.p, nv); });
+            const r = A.act(A.SAMPLE_SET, [cart().id, slot(), nv]);
+            if (r === A.FULL || r === A.NOTMET) return;
             U.showKnob(d.long || d.n, ptext(ins, d));
             PTFM.audio.instrument(U.inst);
             return;
         }
-        U.edit(() => {
-            if (d.level) { ins.level = U.clamp(ins.level + s * (coarse ? 6 : .5), d.min, d.max); return; }
-            if (d.release) { releaseStep(ins.p, coarse ? s * 4 : s); return; }
-            const v = get(ins.p, d.path);
-            if (d.pattern) {                     /* the patterns there are, in order (never the EDITOR's own) */
-                const ns = M.patternNums();
-                ins.p.pattern = ns[U.clamp(ns.indexOf(v) + Math.sign(s), 0, ns.length - 1)];
-                return;
-            }
-            if (d.values) { set(ins.p, d.path, d.values[U.clamp(d.values.indexOf(v) + Math.sign(s), 0, d.values.length - 1)]); return; }
-            if (d.byte != null) {                /* (a 16-bit value a byte at a time, kept as the slot keeps it: 0 stays 0,
-                                                  * the engine reads it as 1) */
-                const sh = 8 * d.byte, b = U.clamp((v >> sh & 255) + s * (coarse ? 16 : 1), 0, 255);
-                set(ins.p, d.path, (v & ~(255 << sh)) | b << sh);
-                return;
-            }
-            if (d.step2) { set(ins.p, d.path, U.clamp(v + s * (coarse ? 32 : 2), d.min, d.max)); return; }   /* (kept in 2s) */
-            let max = d.max, step = coarse ? 16 : 1;
-            if (type() === "SAMPLER") {                 /* (a sample position: of the instrument's sample) */
-                const smp = M.sample(ins.p.sample);
-                if (smp && max > 1e6) { max = smp.length; step = Math.max(1, Math.round(smp.length / 200)) * (coarse ? 10 : 1); }
-            }
-            if (d.path[d.path.length - 1] === "coarse" || d.max === 7 || d.max === 3) step = 1;
-            set(ins.p, d.path, U.clamp(v + s * step, d.min, max));
-        });
+        const nw = structuredClone(ins);
+        turnOn(nw, d, s, coarse);
+        const f = fieldOf(type(), d), r = f < 0 ? A.NOTMET : A.field(kindOf(type()), cart().id, slot(), f, fenc(nw, d));   /* (FIELD_SET;
+                                                         * what it does not reach, as before) */
+        if (r === A.FULL) return;
+        if (r === A.NOTMET && !U.edit(() => turnOn(ins, d, s, coarse))) return;
         U.showKnob(d.long || d.n, ptext(ins, d));
         PTFM.audio.instrument(U.inst);
+    }
+    function turnOn(ins, d, s, coarse) {                 /* a turn's change, on ins */
+        if (d.level) { ins.level = U.clamp(ins.level + s * (coarse ? 6 : .5), d.min, d.max); return; }
+        if (d.release) { releaseStep(ins.p, coarse ? s * 4 : s); return; }
+        const v = get(ins.p, d.path);
+        if (d.pattern) {                     /* the patterns there are, in order (never the EDITOR's own) */
+            const ns = M.patternNums();
+            if (ns.length) ins.p.pattern = ns[U.clamp(ns.indexOf(v) + Math.sign(s), 0, ns.length - 1)];
+            return;
+        }
+        if (d.values) { set(ins.p, d.path, d.values[U.clamp(d.values.indexOf(v) + Math.sign(s), 0, d.values.length - 1)]); return; }
+        if (d.byte != null) {                /* (a 16-bit value a byte at a time, kept as the slot keeps it: 0 stays 0,
+                                              * the engine reads it as 1) */
+            const sh = 8 * d.byte, b = U.clamp((v >> sh & 255) + s * (coarse ? 16 : 1), 0, 255);
+            set(ins.p, d.path, (v & ~(255 << sh)) | b << sh);
+            return;
+        }
+        if (d.step2) { set(ins.p, d.path, U.clamp(v + s * (coarse ? 32 : 2), d.min, d.max)); return; }   /* (kept in 2s) */
+        let max = d.max, step = coarse ? 16 : 1;
+        if (type() === "SAMPLER") {                 /* (a sample position: of the instrument's sample) */
+            const smp = M.sample(ins.p.sample);
+            if (smp && max > 1e6) { max = smp.length; step = Math.max(1, Math.round(smp.length / 200)) * (coarse ? 10 : 1); }
+        }
+        if (d.path[d.path.length - 1] === "coarse" || d.max === 7 || d.max === 3) step = 1;
+        set(ins.p, d.path, U.clamp(v + s * step, d.min, max));
     }
     /* another sample: the instrument plays it whole (specs/files/instruments.md); a new one on sample n, named after it */
     const whole = (p, n) => M.wholeSample(p, n);
@@ -255,30 +264,50 @@
     function reset(d) {
         const ins = inst();
         if (!ins || !d || d.pattern) return;
-        const def = M.init(type()).p;
-        U.edit(() => { if (d.level) ins.level = 0; else set(ins.p, d.path, get(def, d.path) != null ? get(def, d.path) : get(ins.p, d.path)); });
+        const def = M.init(type()).p, nw = structuredClone(ins);
+        const put = o => { if (d.level) o.level = 0; else set(o.p, d.path, get(def, d.path) != null ? get(def, d.path) : get(o.p, d.path)); };
+        put(nw);
+        const f = d.sample ? -1 : fieldOf(type(), d), r = f < 0 ? A.NOTMET : A.field(kindOf(type()), cart().id, slot(), f, fenc(nw, d));
+        if (r === A.FULL) return;
+        if (r === A.NOTMET && !U.edit(() => put(ins))) return;   /* (FIELD_SET: the default; else as before) */
         U.showKnob(d.long || d.n, ptext(ins, d) + " (DEFAULT)");
     }
 
     /* edit mode's session (specs/ui/controls.md): the slot as it was when editing it started, for HOME
      * to put back (the cartridge looked up each time: REVERT replaces the model's objects) */
     function keep(ref) {
-        const i = ref & 255, c = () => M.cart(ref >> 8);
-        if (c()) st.sess.add(ref, () => c() && c().slots[i], v => { if (c()) c().slots[i] = v; });
+        const i = ref & 255, c = () => M.cart(ref >> 8), get = () => c() ? c().slots[i] ?? null : null;
+        if (!st.sess || !c()) return;
+        st.sess.add(ref, get, v => { if (c()) c().slots[i] = v; });
+        if (!st.kept.has(ref)) st.kept.set(ref, { get, was: JSON.stringify(get()) });
+    }
+    const sessChanged = () => [...st.kept.values()].some(k => JSON.stringify(k.get()) !== k.was);
+    /* EDIT_BEGIN of the mode (its copy: HOME puts back what it changed); EDIT_END kept, or (HOME, a change made) dropped */
+    function editBegin() { A.act(A.EDIT_BEGIN, [A.AE.INSTRUMENTS, 0]); keep(U.place); }
+    function editClose(kept) {
+        A.act(A.EDIT_END, [A.AE.INSTRUMENTS, !kept && sessChanged() ? 0 : 1]);
+        if (st.fe && !kept) { U.inst = st.feWas; U.setInst(U.place); }   /* (a favourite's: its source again) */
+        st.edit = st.fe = false;
+        st.sess = null;
     }
 
     /* a FUSION instrument's pattern in the EDITOR, locked: HOME comes back here
      * (specs/ui/screens/instruments.md) */
     function openFusion() {                              /* (the EDITOR's own pattern's warning first) */
         const n = inst().p.pattern;
-        U.ownAsk(() => { U.pattern = n; U.goDeep("EDITOR", { row: 0x3C + 12 * U.octave, track: 0, locked: true, fusion: U.place }); });
+        U.ownAsk(() => {
+            const row = 0x3C + 12 * U.octave;
+            A.act(A.PATTERN_OPEN, [n, row & 255, 0]);   /* (recorded: the EDITOR on it; the screen itself is not an action) */
+            U.pattern = n;
+            U.goDeep("EDITOR", { row, track: 0, locked: true, fusion: U.place });
+        });
     }
 
     /* ---------------------------------------------------------------- menus --- */
     function rename() {
         const ins = inst();
         if (!ins) return;                                /* (built in too: edited as any) */
-        U.textEntry("INSTRUMENT " + M.refText(U.place), ins.name, 10, B.EDIT, n => { if (n != null) U.edit(() => { ins.name = n || "NO NAME"; }); });
+        U.textEntry("INSTRUMENT " + M.refText(U.place), ins.name, 10, B.EDIT, n => renameAct(cart().id, slot(), n));
     }
     /* SEL, MOVE or SWAP: the instrument floats; SELECT (ALGORITHM by 8) shows it where it would go and
      * what would take its place, SEL puts it down (after the question about references), HOME takes it
@@ -306,13 +335,8 @@
         st.mv = null;
         if (at === from) return;
         /* (nothing refers to a favourite's place: a FAVORITES cartridge's MOVE and SWAP ask nothing) */
-        U.refAsk(M.refText(ref), c.type === "FAVORITES" ? 0 : M.instUses(ref) + (mode === "SWAP" ? M.instUses(tref) : 0), upd => {
-            const s = c.slots[from];
-            c.slots[from] = mode === "SWAP" ? c.slots[at] : null;
-            c.slots[at] = s;
-            if (upd) remap(ref, tref, mode === "SWAP");
-            U.setInst(tref);
-        });
+        refQ(M.refText(ref), c.type === "FAVORITES" ? 0 : M.instUses(ref) + (mode === "SWAP" ? M.instUses(tref) : 0),
+             upd => A.act(mode === "SWAP" ? A.SLOTS_SWAP : A.SLOTS_MOVE, [c.id, from, at, upd]));
     }
     /* references (specs/files/references.md): the cells, the favourites and the loops (LOOPS' own and every set's) naming
      * from made to name to (swap: and back) */
@@ -335,37 +359,48 @@
         return !srcs.length ? null : srcs.every(inFb) ? "REMOVE FROM FAVORITES" : "ADD TO FAVORITES";
     }
     /* ADD: each slot's instrument not in FB yet into FB's first empty slot, in order (the empty slots and those in FB
-     * already skipped); nothing added unless they all fit */
+     * already skipped); nothing added unless they all fit. OK; SKIP: nothing to add, or FAVORITES full (said: not
+     * recorded); FULL: the edit memory */
     function favAdd(r0, r1) {
         const c = cart(), fc = M.fb(), add = [];
         for (let k = r0; k <= r1; k++) if (c.slots[k] && !inFb(c.id << 8 | k)) add.push(c.id << 8 | k);
-        if (!add.length) return;
+        if (!add.length) return A.SKIP;
         const empty = fc.slots.map((f, j) => f ? -1 : j).filter(j => j >= 0);
-        if (empty.length < add.length) { U.toast("FAVORITES FULL"); return; }
-        U.edit(() => add.forEach((src, k) => { fc.slots[empty[k]] = { src }; }));
+        if (empty.length < add.length) { U.toast("FAVORITES FULL"); return A.SKIP; }
+        add.forEach((src, k) => keep(fc.id << 8 | empty[k]));
+        if (!edit(() => add.forEach((src, k) => { fc.slots[empty[k]] = { src }; }))) return A.FULL;
         U.toast("ADDED TO " + M.refText(fc.id << 8 | empty[0]));
+        return A.OK;
     }
     /* REMOVE: every slot of FB naming one of the slots' instruments emptied (FB emptied is the firmware's own again: SAVE
      * keeps no copy) */
     function favRemove(r0, r1) {
         const c = cart(), fc = M.fb();
         const gone = f => f && f.src >> 8 === c.id && (f.src & 255) >= r0 && (f.src & 255) <= r1 && c.slots[f.src & 255];
-        U.edit(() => fc.slots.forEach((f, j) => { if (gone(f)) fc.slots[j] = null; }));
+        fc.slots.forEach((f, j) => { if (gone(f)) keep(fc.id << 8 | j); });
+        if (!edit(() => fc.slots.forEach((f, j) => { if (gone(f)) fc.slots[j] = null; }))) return;
         U.toast("REMOVED FROM FAVORITES");
     }
     /* NEW's types (the menus' order: no FAVORITES, the FM-1 has one, FB) and a new one's name; a new cartridge at the
      * smallest number free */
     const TYPES = ["DX7", "JUNO-106", "TB-303", "CHIP", "SAMPLER", "FUSION"];
-    function newCart(a) {
-        const ty = { "JUNO-106": "JUNO", "TB-303": "TB303" }[a] || a, id = M.freeCart();
+    const typeOf = a => ({ "JUNO-106": "JUNO", "TB-303": "TB303" }[a] || a);
+    function newCart(ty) {                               /* (CARTRIDGE_NEW's) */
+        const id = M.freeCart();
         if (id < 0) { U.toast("ALL CARTRIDGE NUMBERS USED"); return -1; }
-        U.edit(() => {
-            const nc = { id, name: "NEW " + a, type: ty, size: M.SIZES[ty], slots: new Array(M.SIZES[ty]).fill(null) };
+        if (!edit(() => {
+            const nc = { id, name: "NEW " + M.TYPE_NAMES[ty], type: ty, size: M.SIZES[ty], slots: new Array(M.SIZES[ty]).fill(null) };
             M.state.carts.push(nc);
             M.state.carts.sort(M.cartCmp);
-        });
+        })) return id;
         U.toast("CARTRIDGE " + M.hex(id) + " MADE");
         return id;
+    }
+    /* NEW's pick (a, the menu's type): CARTRIDGE_NEW of the number free; the number made, -1 none */
+    function newAct(a) {
+        const ty = typeOf(a), id = M.freeCart();
+        if (id < 0) { U.toast("ALL CARTRIDGE NUMBERS USED"); return -1; }
+        return A.act(A.CARTRIDGE_NEW, [kindOf(ty), id]) === A.OK ? id : -1;
     }
     /* the SEL menu; in edit mode only what changes the edited instrument's own record (no MOVE, SWAP or
      * DELETE: they move slots and their references), and a FUSION slot's way into its pattern; in a FAVORITES cartridge
@@ -376,15 +411,9 @@
      * (nothing refers to a FAVORITES one: it asks nothing, and the favourites naming what it deletes are missing); done:
      * the caller's own after it; the place on a cartridge gone: the first in the list */
     function cartDelete(c, done) {
-        let u = 0;
-        if (c.type !== "FAVORITES") for (let k = 0; k < c.size; k++) if (c.slots[k]) u += M.instUses(c.id << 8 | k);
-        U.refAsk("CARTRIDGE " + M.hex(c.id), u, upd => {
-            M.state.carts.splice(M.state.carts.indexOf(c), 1);
-            if (upd) for (const p of M.state.patterns) if (p) for (const cl of p.cells) if (cl && cl.inst >> 8 === c.id) cl.inst = null;
-            if (done) done();
-            if (!M.cart(U.place >> 8)) U.setInst(M.state.carts[0].id << 8);
-        });
+        refQ("CARTRIDGE " + M.hex(c.id), cartUses(c), upd => { if (A.act(A.CARTRIDGE_DELETE, [c.id, upd]) === A.OK && done) done(); });
     }
+    const cartUses = c => { let u = 0; if (c.type !== "FAVORITES") for (let k = 0; k < c.size; k++) if (c.slots[k]) u += M.instUses(c.id << 8 | k); return u; };
     function slotMenu() {
         const c = cart(), i = slot(), ins = inst(), ref = U.place, fav = c.type === "FAVORITES";
         const range = st.mark != null ? [Math.min(st.mark, i), Math.max(st.mark, i)] : [i, i];
@@ -408,34 +437,31 @@
             st.marking = false;
             /* MARK (specs/ui/screens/instruments.md): SELECT / ALGORITHM then stretch the slots from here, SEL their menu */
             if (a === "MARK") { st.marking = true; st.mark = i; U.toast("SELECT, ALG: MARK  SEL: ITS MENU"); return; }
-            if (a === "ADD TO FAVORITES") favAdd(range[0], range[1]);
-            if (a === "REMOVE FROM FAVORITES") favRemove(range[0], range[1]);
-            if (TYPES.includes(a)) { const id = newCart(a); if (id >= 0) U.setInst(id << 8); }    /* NEW CARTRIDGE: made, opened */
+            const ra = [c.id, range[0], range[1]];
+            if (a === "ADD TO FAVORITES") A.act(A.FAV_ADD, ra);
+            if (a === "REMOVE FROM FAVORITES") A.act(A.FAV_REMOVE, ra);
+            if (TYPES.includes(a)) { const id = newAct(a); if (id >= 0) U.setInst(id << 8); }    /* NEW CARTRIDGE: made, opened */
             if (a === "DELETE CARTRIDGE") cartDelete(c);
-            /* REMOVE: the favourites go, their sources stay (FB emptied is the firmware's own again: SAVE keeps no copy) */
-            if (a === "REMOVE") U.edit(() => { for (let k = range[0]; k <= range[1]; k++) c.slots[k] = null; });
+            if (a === "REMOVE") A.act(A.SLOTS_DELETE, ra.concat(0));   /* (the favourites go, their sources stay) */
             if (a === "EDIT PATTERN") openFusion();
-            if (a === "COPY") { st.clip = c.slots.slice(range[0], Math.min(range[1] + 1, range[0] + 4)).map(s => s && structuredClone(s)); st.clipType = c.type; U.toast("COPIED " + st.clip.length); }
+            if (a === "COPY" && A.act(A.SLOTS_COPY, ra) === A.OK) U.toast("COPIED " + st.clip.length);
             if (a === "PASTE") {
                 if (!st.clip) { U.toast("NOTHING COPIED"); return; }
                 /* an instrument is its engine's: it pastes only into a cartridge of the same type */
                 if (st.clipType !== c.type) { U.refuse(B.SEL); U.toast("COPIED FROM " + M.TYPE_NAMES[st.clipType] + ": NOT HERE"); return; }
-                U.edit(() => st.clip.forEach((s, k) => { if (i + k < c.size) c.slots[i + k] = s && structuredClone(s); }));
+                A.act(A.SLOTS_PASTE, [c.id, i]);
             }
-            /* INIT; a sampler's keeps each used slot's sample, every other value a new instrument's, named after its sample
-             * (INIT with none there), and leaves the empty ones empty */
-            if (a === "INIT") U.edit(() => {
-                for (let k = range[0]; k <= range[1]; k++) {
-                    if (!sampler) c.slots[k] = M.init(c.type);
-                    else if (c.slots[k]) c.slots[k] = newInst(c.slots[k].p.sample);
-                }
-            });
+            if (a === "INIT") A.act(A.SLOTS_INIT, ra);
             if (a === "REPLACE SAMPLE" && ins) sampleList(SM.REPLACE, ins.p.sample);
             if (a === "CREATE") sampleList(SM.CREATE, -1);
             if (a === "RENAME") rename();
-            if (a === "AUTO LEVEL" && ins) {
+            if (a === "AUTO LEVEL" && ins) {             /* (as the FIELD_SET of its LEVEL; a favourite's: a plain edit) */
                 const lv = Math.round((Math.random() * 6 - 4) * 2) / 2;
-                U.progress("MEASURING " + ins.name, 700, () => { U.edit(() => { ins.level = lv; }); U.toast("LEVEL SET TO " + lv + " DB"); });
+                U.progress("MEASURING " + ins.name, 700, () => {
+                    if (fav) U.edit(() => { ins.level = lv; });
+                    else if (A.field(kindOf(c.type), c.id, i, levelField(c.type), Math.round(lv * 2)) === A.FULL) return;
+                    U.toast("LEVEL SET TO " + lv + " DB");
+                });
             }
             /* REVERT (specs/ui/saving.md#revert): the slot as saved, its sound so from its next note */
             if (a === "REVERT") U.askRevert("REVERT SLOT " + M.refText(ref) + " TO SAVED?", null, () => {
@@ -444,14 +470,9 @@
             });
             if (a === "DELETE") {                        /* (marked slots: their uses together; in edit mode, a sample
                                                           * instrument's: edit mode left first, its changes kept) */
-                if (st.edit) { st.edit = st.fe = false; st.sess = null; }
-                const refs = [];
-                for (let k = range[0]; k <= range[1]; k++) if (c.slots[k]) refs.push(c.id << 8 | k);
-                const uses = refs.reduce((n, r) => n + M.instUses(r), 0);
-                U.refAsk(range[0] === range[1] ? M.refText(ref) : "SLOTS " + M.hex(range[0]) + "-" + M.hex(range[1]), uses, upd => {
-                    for (let k = range[0]; k <= range[1]; k++) c.slots[k] = null;
-                    if (upd) for (const p of M.state.patterns) if (p) for (const cl of p.cells) if (cl && refs.includes(cl.inst)) cl.inst = null;
-                });
+                if (st.edit) editClose(true);
+                refQ(range[0] === range[1] ? M.refText(ref) : "SLOTS " + M.hex(range[0]) + "-" + M.hex(range[1]), slotsUses(c, range[0], range[1]),
+                     upd => A.act(A.SLOTS_DELETE, ra.concat(upd)));
             }
             if ((a === "MOVE" || a === "SWAP") && c.slots[i]) {
                 if (a === "MOVE" && !c.slots.some(x => !x)) { U.toast("NO EMPTY SLOT: SWAP INSTEAD"); return; }
@@ -493,15 +514,11 @@
                     : [NEW, !fav && "CLONE", "MOVE", "DELETE", "RENAME", !fav && "AUTO LEVEL ALL"];
         if (M.unsavedThing("cart", c.id)) items.push("REVERT");          /* (last, while the cartridge has something unsaved) */
         U.menu("carts", label, items, a => {
-            if (TYPES.includes(a)) { const id = newCart(a); if (id >= 0) list.sel = M.cartIndex(id); }
+            if (TYPES.includes(a)) { const id = newAct(a); if (id >= 0) list.sel = M.cartIndex(id); }
             if (a === "CLONE") {                             /* an editable copy in the user area */
                 const id = M.freeCart();
                 if (id < 0) { U.toast("ALL CARTRIDGE NUMBERS USED"); return; }
-                const nc = structuredClone(c); nc.id = id; nc.name = (c.name.slice(0, 9) + " 2").trim();
-                delete nc.rom; delete nc.builtin;
-                if (!U.edit(() => { M.state.carts.push(nc); M.state.carts.sort(M.cartCmp); })) return;
-                list.sel = M.cartIndex(id);
-                U.toast(M.hex(c.id) + " CLONED TO " + M.hex(id));
+                if (A.act(A.CARTRIDGE_CLONE, [c.id, id]) === A.OK) list.sel = M.cartIndex(id);
             }
             if (a === "BACK TO BUILT-IN") U.edit(() => {         /* (an edit: REVERT brings the change back) */
                 M.state.carts[M.cartIndex(c.id)] = M.builtinOriginal("cart", c.id);
@@ -516,22 +533,12 @@
                 if (!M.cart(U.place >> 8)) U.setInst(M.state.carts[list.sel].id << 8 | U.cartFirst(M.state.carts[list.sel]));
                 else { U.followPlace(); PTFM.audio.instrument(U.inst); }
             });
-            if (a === "RENAME") U.textEntry("CARTRIDGE " + M.hex(c.id), c.name, 12, B.EDIT, n => { if (n != null) U.edit(() => { c.name = n || "NO NAME"; }); });
+            if (a === "RENAME") U.textEntry("CARTRIDGE " + M.hex(c.id), c.name, 12, B.EDIT, n => renameAct(c.id, 0xFF, n));
             /* (nothing refers to a FAVORITES cartridge: its MOVE and DELETE ask nothing; a DELETE leaves the favourites
              * naming what it deletes: missing) */
-            const cartUses = () => { let u = 0; if (!fav) for (let k = 0; k < c.size; k++) if (c.slots[k]) u += M.instUses(c.id << 8 | k); return u; };
             if (a === "DELETE") cartDelete(c, () => { list.sel = U.clamp(list.sel, 0, M.state.carts.length - 1); });
             if (a === "MOVE") list.float(c.id, to => {        /* afloat in the list; SEL puts it down here */
-                const uses = cartUses();
-                const old = c.id, refs = upd => {
-                    if (upd) for (const p of M.state.patterns) if (p) for (const cl of p.cells) if (cl && cl.inst >> 8 === old) cl.inst = to << 8 | (cl.inst & 255);
-                    if (upd) for (const fc of favCarts()) for (const f of fc.slots) if (f && f.src >> 8 === old) f.src = to << 8 | (f.src & 255);
-                    if (upd) M.loopsRemap(old, to, false, true);   /* (the loops, LOOPS' own and every set's) */
-                    if (U.inst >> 8 === old) U.inst = to << 8 | (U.inst & 255);
-                    if (U.place >> 8 === old) U.place = to << 8 | (U.place & 255);
-                    list.sel = M.cartIndex(to);
-                };
-                U.refAsk("CARTRIDGE " + M.hex(c.id), uses, upd => { c.id = to; M.state.carts.sort(M.cartCmp); refs(upd); });
+                refQ("CARTRIDGE " + M.hex(c.id), cartUses(c), upd => { if (A.act(A.CARTRIDGE_MOVE, [c.id, to, upd]) === A.OK) list.sel = M.cartIndex(to); });
             });
             /* AUTO LEVEL ALL asks first: it changes every slot's LEVEL at once */
             if (a === "AUTO LEVEL ALL") {
@@ -628,21 +635,15 @@
     }
     /* ENV's pick: sample n into the current slot as the list's mode makes it */
     function put(mode, n, edit) {
-        const c = cart(), i = slot(), was = inst();
-        if (mode === SM.INST) { if (was) U.edit(() => whole(was.p, n)); }
-        else if (mode === SM.REPLACE) {                  /* every value a new instrument's; its name following when it was
-                                                          * the old sample's, else kept */
-            if (!was) return;
-            const ni = newInst(n), old = M.sample(was.p.sample);
-            if (!old || old.name !== was.name) ni.name = was.name;
-            U.edit(() => { c.slots[i] = ni; });
-        } else {                                         /* CREATE: a new instrument there */
+        const a = [cart().id, slot(), n];
+        if (mode === SM.INST) A.act(A.SAMPLE_SET, a);
+        else if (mode === SM.REPLACE) A.act(A.SAMPLE_REPLACE, a);
+        else {                                           /* CREATE: a new instrument there */
             if (edit) {                                  /* (EDIT's: edit mode on it, as it was at EDIT should HOME leave it) */
                 st.edit = true; st.page = 0; st.group = 0; st.last = -1;
-                st.sess = U.session();
-                keep(U.place);
+                editBegin();
             }
-            U.edit(() => { c.slots[i] = newInst(n); });
+            A.act(A.SAMPLE_INSTRUMENT_NEW, a);
             U.setInst(U.place);
         }
         PTFM.audio.instrument(U.inst);
@@ -656,7 +657,7 @@
         if (!M.sample(n)) return;
         U.menu("samples", "SAMPLE " + M.hex(n), ["DELETE"], () => {
             if (st.edit) {
-                st.edit = st.fe = false; st.sess = null;
+                editClose(true);
                 if (list.mode === SM.INST) list.mode = SM.ALL;
             }
             const users = M.sampleUsers(n).length;
@@ -1273,7 +1274,7 @@
      * following it */
     const firstInst = c => c && c.type !== "FAVORITES" ? c.slots.findIndex(Boolean) : -1;
     const reach = () => M.state.carts.filter(c => firstInst(c) >= 0);
-    function favPut(src) { const c = cart(), i = slot(); U.edit(() => { c.slots[i] = { src }; }); U.setInst(U.place); }
+    function favPut(src) { A.act(A.FAV_SET, [cart().id, slot(), src >> 8, src & 255]); }   /* (the instrument follows) */
     function favStep(d) {                                /* (from the cartridge's first when the source is missing; with no
                                                          * cartridge there, K1's first) */
         const f = M.fav(U.place), ok = !!f && !M.favMissing(f);
@@ -1325,8 +1326,7 @@
     }
     function favEdit() {                                 /* EDIT on a favourite: an empty one starts at the current instrument */
         st.edit = st.fe = true; st.page = 0; st.group = 0; st.last = -1; st.feWas = U.inst;
-        st.sess = U.session();
-        keep(U.place);
+        editBegin();
         if (!M.fav(U.place)) favPut(U.inst);
     }
     function drawEdit() {
@@ -1473,7 +1473,7 @@
                 return [B.ENV, B.SEL, B.LFO, B.SEQ].includes(b);
             }
             if (b === B.EDIT) {
-                if (st.edit) { st.edit = st.fe = false; st.sess = null; return true; }      /* keeping the changes */
+                if (st.edit) { editClose(true); return true; }   /* keeping the changes */
                 if (c.type === "FAVORITES") { favEdit(); return true; }        /* (which instrument the favourite names) */
                 if (c.type === "FUSION" && (!ins || ins.p.pattern == null || !M.pattern(ins.p.pattern))) {
                     /* (it ends in the EDITOR: the EDITOR's own pattern's warning first, then this again) */
@@ -1487,15 +1487,9 @@
                     const sounds = [];
                     for (const cc of M.state.carts) if (cc.type !== "FUSION" && cc.type !== "FAVORITES") cc.slots.forEach((x, i) => { if (x) sounds.push(cc.id << 8 | i); });
                     let src = M.inst(U.lastInst) ? U.lastInst : sounds[0];
-                    const make = fill => {
-                        U.edit(() => {
-                            const p = M.newPattern(n, 4, 128);
-                            p.step = 0;
-                            if (fill) for (let r = 12; r < 128; r++) p.cells[r * 16] = M.newCell(r, src, null);
-                            M.state.patterns[n] = p;
-                            if (ins) ins.p.pattern = n; else c.slots[slot()] = { name: "FUSION " + M.hex(n), level: 0, p: { pattern: n } };
-                        });
-                        openFusion();
+                    const make = fill => {                   /* (FUSION_NEW, then the EDITOR on its pattern) */
+                        const s = src == null ? 0xFFFF : src;
+                        if (A.act(A.FUSION_NEW, [c.id, slot(), fill ? 1 : 0, s >> 8 & 255, s & 255, n]) === A.OK) openFusion();
                     };
                     if (src == null) { make(false); return true; }
                     const say = () => ["A NEW PATTERN FOR THIS SLOT", "FILL IT WITH " + M.refText(src) + " " + U.instName(src) + "?",
@@ -1526,8 +1520,7 @@
                 if (c.type === "SAMPLER" && !ins) { sampleList(SM.CREATE, -1, true); return true; }
                 if (!ins) { U.toast("EMPTY SLOT: SEL, INIT"); return true; }
                 st.edit = true; st.page = 0; st.group = 0; st.last = -1;
-                st.sess = U.session();
-                keep(U.inst);
+                editBegin();                             /* the mode's copy: HOME puts back what it changed */
                 return true;
             }
             if (b === B.SEQ && st.edit) { st.page = (st.page + 1) % pages().length; st.group = 0; st.last = -1; return true; }
@@ -1541,7 +1534,7 @@
             }
             if (b === B.GLO) {
                 U.props("CARTRIDGE " + M.hex(c.id), [
-                    { name: "NAME", get: () => c.name, edit: () => U.textEntry("CARTRIDGE " + M.hex(c.id), c.name, 12, B.EDIT, n => { if (n != null) U.edit(() => { c.name = n || "NO NAME"; }); }) },
+                    { name: "NAME", get: () => c.name, edit: () => U.textEntry("CARTRIDGE " + M.hex(c.id), c.name, 12, B.EDIT, n => renameAct(c.id, 0xFF, n)) },
                     { name: "TYPE", get: () => M.TYPE_NAMES[c.type], fixed: true },
                     { name: "SLOTS USED", get: () => c.slots.filter(Boolean).length + " OF " + c.size, fixed: true },
                     { name: "RENAME WITH", get: () => "EDIT", fixed: true },
@@ -1552,7 +1545,8 @@
                 const l = envList();
                 if (l === "samples") { sampleList(SM.INST, ins.p.sample); return true; }   /* (every sample on the FM-1) */
                 if (l === "patterns") {                          /* on a FUSION slot's PATTERN: the pattern list */
-                    U.patternList("PATTERN FOR " + M.refText(U.place), ins.p.pattern, n => { U.edit(() => { ins.p.pattern = n; }); },
+                    U.patternList("PATTERN FOR " + M.refText(U.place), ins.p.pattern, n => {   /* (its PATTERN's FIELD_SET) */
+                                      A.field(A.REC.FUSION, c.id, slot(), fieldList("FUSION").findIndex(d => d.pattern), n); },
                                   B.ENV, { fusionKeys: true });
                     return true;
                 }
@@ -1569,11 +1563,7 @@
         },
         back() {
             if (st.mv) { st.mv = null; U.toast("NOT MOVED"); return true; }
-            if (st.edit) {                               /* HOME: dropping them (a favourite's: its source again) */
-                st.sess.drop(); st.edit = false; st.sess = null;
-                if (st.fe) { st.fe = false; U.inst = st.feWas; U.setInst(U.place); }
-                return true;
-            }
+            if (st.edit) { editClose(false); return true; }   /* HOME: dropping them (a favourite's: its source again) */
             if (st.mark != null) { st.mark = null; st.marking = false; return true; }
             return false;
         },
@@ -1608,5 +1598,237 @@
             else details(Y0 + 116);
         },
     };
+
+    /* ------------------------------------------------------------- the actions --- */
+    /* FIELD_SET of an instrument (kind its type's, number the cartridge, item the slot): the field is the parameter's place
+     * in its type's list here (the firmware's is its first bit in the slot, a layout the playground does not keep); a
+     * CHIP's OSC row counts every oscillator's knobs, so a place stays put whatever the oscillator. The value: a list's
+     * place in it, LEVEL in half dB, a 16-bit value's byte that byte, else the value */
+    const kindOf = ty => ty === "FAVORITES" ? A.REC.FAV : A.REC[ty];
+    const TYPE_OF = ["", "DX7", "JUNO", "TB303", "SAMPLER", "FUSION", "CHIP"];
+    const pkey = d => d.level ? "level" : d.path.join(".") + (d.byte != null ? ":" + d.byte : "");
+    const fieldLists = {};
+    function fieldList(ty) {
+        if (fieldLists[ty]) return fieldLists[ty];
+        const pgs = ty === "CHIP" ? [0, 1, 2, 3, 4].flatMap(o => chipPages({ ...M.init("CHIP").p, osc: o })) : PAGES[ty] || [], out = [];
+        for (const pg of pgs) for (const g of pg.groups) for (const d of g.params) if (!out.some(x => pkey(x) === pkey(d))) out.push(d);
+        return (fieldLists[ty] = out);
+    }
+    const fieldOf = (ty, d) => fieldList(ty).findIndex(x => pkey(x) === pkey(d));
+    const levelField = ty => fieldList(ty).findIndex(d => d.level);
+    function fenc(ins, d) {
+        const v = pval(ins, d);
+        if (d.level) return Math.round(v * 2);
+        if (d.values) return d.values.indexOf(v);
+        if (d.byte != null) return v >> 8 * d.byte & 255;
+        return v == null ? -1 : v;
+    }
+    function fdec(ins, d, v) {                           /* false: not a value of it */
+        if (d.level) { if (v < -128 || v > 127) return false; ins.level = v / 2; return true; }
+        if (d.values) { if (v < 0 || v >= d.values.length) return false; set(ins.p, d.path, d.values[v]); return true; }
+        if (d.byte != null || d.pattern) {
+            if (v < 0 || v > 255) return false;
+            if (d.pattern) { ins.p.pattern = v; return true; }
+            const sh = 8 * d.byte;
+            set(ins.p, d.path, (get(ins.p, d.path) & ~(255 << sh)) | v << sh);
+            return true;
+        }
+        if (v < d.min || v > d.max) return false;
+        set(ins.p, d.path, v);
+        return true;
+    }
+    const fieldSet = ty => (num, item, f, v) => {        /* (the sample: SAMPLE_SET) */
+        const c = M.cart(num), ins = c && c.type === ty && item < c.size ? c.slots[item] : null, d = fieldList(ty)[f], nw = ins && structuredClone(ins);
+        if (!ins || !d || d.sample || !fdec(nw, d, v)) return A.NOTMET;
+        if (fenc(ins, d) === v) return A.SKIP;
+        keep(num << 8 | item);
+        if (!U.edit(() => fdec(ins, d, v))) return A.FULL;
+        PTFM.audio.instrument(U.inst);
+        return A.OK;
+    };
+    for (let k = A.REC.DX7; k <= A.REC.CHIP; k++) A.fields[k] = fieldSet(TYPE_OF[k]);
+
+    /* edit mode (A.AE.INSTRUMENTS): EDIT_BEGIN its copy; EDIT_END {2, kept}: kept, or dropped (CHANGES DROPPED) */
+    A.edit[A.AE.INSTRUMENTS] = (id, p) => {
+        if (id === A.EDIT_BEGIN) { st.sess = U.session(); st.kept = new Map(); return A.OK; }
+        if (st.sess && !p[1]) st.sess.drop();
+        st.sess = null;
+        return A.OK;
+    };
+
+    /* INSTRUMENTS' actions (A.on.instr, from SAMPLE_SET to FAV_SET): on the cartridge and slots they name, whatever the
+     * screen (det stands in for the cursor while one is made); an edit refused on the way: FULL. RENAME carries the name
+     * in 12 B, 0 after it; DELETE, MOVE and SWAP the answer to UPDATE REFERENCES? (1 updated) */
+    let fails = 0;
+    function edit(fn) { const ok = U.edit(fn); if (!ok) fails++; return ok; }
+    const nameBytes = s => Array.from({ length: 12 }, (_, i) => i < s.length ? s.charCodeAt(i) & 255 : 0);
+    const nameOf = p => { let s = ""; for (let i = 2; i < 14 && p[i]; i++) s += String.fromCharCode(p[i]); return s; };
+    function renameAct(c, s, name) { if (name != null) A.act(A.RENAME, [c, s].concat(nameBytes(name || "NO NAME"))); }   /* (s FF: the cartridge) */
+    /* the references' question (as U.refAsk asks it): the change its action, the answer carried (1 YES, 0 NO) */
+    function refQ(label, uses, go) {
+        if (!uses) { go(0); return; }
+        U.ask([label + " IS USED " + uses + " TIME" + (uses === 1 ? "" : "S"), "UPDATE REFERENCES?"], ["YES", "NO"], a => {
+            if (a === "YES") go(1); else if (a === "NO") go(0);
+        });
+    }
+    function refsSaved(upd, uses) { if (upd) { M.version++; U.saveRefs(uses); } }   /* (instruments may have moved: the
+                                                         * audio's copies sent again) */
+    const slotsUses = (c, r0, r1) => { let u = 0; for (let k = r0; k <= r1; k++) if (c.slots[k]) u += M.instUses(c.id << 8 | k); return u; };
+    function inDo(id, p) {
+        const c = M.cart(p[0]), ty = c ? c.type : null;
+        switch (id) {
+        case A.CARTRIDGE_NEW:                            /* kind, the number it makes */
+            if (!TYPE_OF[p[0]] || M.freeCart() !== p[1]) return A.NOTMET;
+            return newCart(TYPE_OF[p[0]]) < 0 ? A.NOTMET : A.OK;
+        case A.CARTRIDGE_CLONE: {                        /* cartridge, the number it makes */
+            if (!c || ty === "FAVORITES" || M.freeCart() !== p[1]) return A.NOTMET;
+            const nc = structuredClone(c);
+            nc.id = p[1]; nc.name = (c.name.slice(0, 9) + " 2").trim();
+            delete nc.rom; delete nc.builtin;
+            if (edit(() => { M.state.carts.push(nc); M.state.carts.sort(M.cartCmp); })) U.toast(M.hex(c.id) + " CLONED TO " + M.hex(p[1]));
+            return A.OK;
+        }
+        case A.CARTRIDGE_MOVE: case A.CARTRIDGE_DELETE: {   /* cartridge (to), the references updated */
+            const mv = id === A.CARTRIDGE_MOVE, to = p[1], upd = mv ? p[2] : p[1];
+            if (!c || p[0] >= 0xF0 || (mv && (to > M.USER_LAST || M.cartTaken(to)))) return A.NOTMET;
+            const old = c.id, uses = cartUses(c);
+            if (!mv) {
+                if (!edit(() => {
+                    M.state.carts.splice(M.state.carts.indexOf(c), 1);
+                    if (upd) for (const pt of M.state.patterns) if (pt) for (const cl of pt.cells) if (cl && cl.inst >> 8 === old) cl.inst = null;
+                })) return A.OK;
+                if (!M.cart(U.place >> 8)) U.setInst(M.state.carts[0].id << 8);
+            } else {
+                if (!edit(() => {
+                    c.id = to;
+                    M.state.carts.sort(M.cartCmp);
+                    if (!upd) return;
+                    for (const pt of M.state.patterns) if (pt) for (const cl of pt.cells) if (cl && cl.inst >> 8 === old) cl.inst = to << 8 | (cl.inst & 255);
+                    for (const fc of favCarts()) for (const f of fc.slots) if (f && f.src >> 8 === old) f.src = to << 8 | (f.src & 255);
+                    M.loopsRemap(old, to, false, true);   /* (the loops, LOOPS' own and every set's) */
+                })) return A.OK;
+                if (U.inst >> 8 === old) U.inst = to << 8 | (U.inst & 255);
+                if (U.place >> 8 === old) U.place = to << 8 | (U.place & 255);
+            }
+            refsSaved(upd, uses);
+            return A.OK;
+        }
+        }
+        if (!c) return A.NOTMET;
+        if (id === A.RENAME && p[1] === 0xFF) { edit(() => { c.name = nameOf(p); }); return A.OK; }   /* (the cartridge's) */
+        det = c.id << 8 | p[1];
+        const n = c.size, r0 = p[1], r1 = id === A.SLOTS_PASTE ? r0 : p[2], ref = k => c.id << 8 | k;
+        const range = [A.SLOTS_COPY, A.SLOTS_INIT, A.SLOTS_DELETE, A.FAV_ADD, A.FAV_REMOVE].includes(id);
+        if (r0 >= n || ((range || id === A.SLOTS_MOVE || id === A.SLOTS_SWAP) && r1 >= n) || (range && r1 < r0)) return A.NOTMET;
+        switch (id) {
+        case A.FUSION_NEW: {                             /* cartridge, slot, 1 FILL, the instrument (2 B), the pattern made: a
+                                                         * new pattern of 128 rows, EDIT STEP 0, filled with the instrument's
+                                                         * note on each row, the slot on it */
+            const was = c.slots[r0], src = p[3] << 8 | p[4];
+            if (ty !== "FUSION" || p[5] !== M.freePattern() || (was && was.p.pattern != null && M.pattern(was.p.pattern)) ||
+                (p[2] && !M.inst(src)))
+                return A.NOTMET;
+            keep(ref(r0));
+            edit(() => {
+                const q = M.newPattern(p[5], 4, 128);
+                q.step = 0;
+                if (p[2]) for (let r = 12; r < 128; r++) q.cells[r * 16] = M.newCell(r, src, null);   /* (rows under C-0 never
+                                                         * play) */
+                M.state.patterns[p[5]] = q;
+                if (was) was.p.pattern = p[5]; else c.slots[r0] = { name: "FUSION " + M.hex(p[5]), level: 0, p: { pattern: p[5] } };
+            });
+            return A.OK;
+        }
+        case A.SAMPLE_SET: case A.SAMPLE_REPLACE: case A.SAMPLE_INSTRUMENT_NEW: {   /* cartridge, slot, sample */
+            const was = c.slots[r0];
+            if (ty !== "SAMPLER" || !M.sample(r1) || !was === (id !== A.SAMPLE_INSTRUMENT_NEW)) return A.NOTMET;
+            keep(ref(r0));
+            if (id === A.SAMPLE_SET) {                   /* (played whole) */
+                if (JSON.stringify(whole(structuredClone(was.p), r1)) === JSON.stringify(was.p)) return A.SKIP;
+                edit(() => whole(was.p, r1));
+                return A.OK;
+            }
+            const ni = newInst(r1), old = was && M.sample(was.p.sample);   /* (REPLACE: every value a new instrument's; its name
+                                                         * following when it was the old sample's, else kept) */
+            if (was && (!old || old.name !== was.name)) ni.name = was.name;
+            edit(() => { c.slots[r0] = ni; });
+            return A.OK;
+        }
+        case A.RENAME: {                                 /* (a favourite has no name of its own) */
+            const s = c.slots[r0];
+            if (!s || ty === "FAVORITES") return A.NOTMET;
+            keep(ref(r0));
+            edit(() => { s.name = nameOf(p).slice(0, 10); });
+            return A.OK;
+        }
+        case A.SLOTS_COPY:                               /* (into the clipboard: a playback's is the player's) */
+            st.clip = c.slots.slice(r0, Math.min(r1 + 1, r0 + 4)).map(s => s && structuredClone(s));
+            st.clipType = ty;
+            return A.OK;
+        case A.SLOTS_PASTE:
+            if (!st.clip || st.clipType !== ty) return A.NOTMET;
+            st.clip.forEach((s, k) => { if (r0 + k < n) keep(ref(r0 + k)); });
+            edit(() => st.clip.forEach((s, k) => { if (r0 + k < n) c.slots[r0 + k] = s && structuredClone(s); }));
+            return A.OK;
+        case A.SLOTS_INIT:                               /* (a sampler's: its sample kept, a new instrument's values; an empty
+                                                         * slot left empty: an instrument needs a sample) */
+            for (let k = r0; k <= r1; k++) keep(ref(k));
+            edit(() => {
+                for (let k = r0; k <= r1; k++) {
+                    if (ty !== "SAMPLER") c.slots[k] = M.init(ty);
+                    else if (c.slots[k]) c.slots[k] = newInst(c.slots[k].p.sample);
+                }
+            });
+            return A.OK;
+        case A.SLOTS_DELETE: {                           /* (a FAVORITES one's: the favourites go, their sources stay) */
+            const upd = ty !== "FAVORITES" && p[3], uses = ty === "FAVORITES" ? 0 : slotsUses(c, r0, r1);
+            for (let k = r0; k <= r1; k++) keep(ref(k));
+            if (!edit(() => {
+                for (let k = r0; k <= r1; k++) c.slots[k] = null;
+                if (upd) for (const pt of M.state.patterns) if (pt) for (const cl of pt.cells) if (cl && cl.inst >> 8 === c.id && (cl.inst & 255) >= r0 && (cl.inst & 255) <= r1) cl.inst = null;
+            })) return A.OK;
+            refsSaved(upd, uses);
+            return A.OK;
+        }
+        case A.SLOTS_MOVE: case A.SLOTS_SWAP: {          /* cartridge, from, to: MOVE to an empty slot */
+            const swap = id === A.SLOTS_SWAP, upd = p[3];
+            if (!c.slots[r0] || r0 === r1 || (!swap && c.slots[r1])) return A.NOTMET;
+            const uses = ty === "FAVORITES" ? 0 : M.instUses(ref(r0)) + (swap ? M.instUses(ref(r1)) : 0);
+            keep(ref(r0)); keep(ref(r1));
+            if (!edit(() => {
+                const s = c.slots[r0];
+                c.slots[r0] = swap ? c.slots[r1] : null;
+                c.slots[r1] = s;
+                if (upd) remap(ref(r0), ref(r1), swap);
+            })) return A.OK;
+            U.setInst(ref(r1));
+            refsSaved(upd, uses);
+            return A.OK;
+        }
+        case A.FAV_ADD: case A.FAV_REMOVE:
+            if (ty === "FAVORITES" || favItem(r0, r1) !== (id === A.FAV_ADD ? "ADD TO FAVORITES" : "REMOVE FROM FAVORITES")) return A.SKIP;
+            if (id === A.FAV_ADD) return favAdd(r0, r1);
+            favRemove(r0, r1);
+            return A.OK;
+        case A.FAV_SET: {                                /* FAVORITES, its slot, the instrument it names */
+            const src = p[2] << 8 | p[3];
+            if (ty !== "FAVORITES" || M.isFav(p[2]) || !M.inst(src)) return A.NOTMET;
+            keep(ref(r0));
+            if (!edit(() => { c.slots[r0] = { src }; })) return A.OK;
+            if (U.place === det) U.setInst(det);         /* (the instrument follows) */
+            return A.OK;
+        }
+        }
+        return A.NOTMET;
+    }
+    A.on.instr = (id, p) => {
+        const d = det, f0 = fails;
+        let r;
+        try { r = inDo(id, p); } finally { det = d; }
+        if (r === A.OK && fails !== f0) r = A.FULL;      /* (an edit refused on the way: said) */
+        if (r === A.OK) PTFM.audio.instrument(U.inst);
+        return r;
+    };
+
     U.register(scr);
 })();

@@ -273,12 +273,15 @@ no space.
   firmware may add built-in instruments only at the range's free numbers; it never moves, changes or
   removes one ([README.md](README.md#extending)). So nothing the user made ever needs a new number for
   them.
-- **Read in place, as the firmware's own data:** as fast as the user area; no records, no scan, no RAM.
-  They are in the record's own layout, so every reader takes them as it takes a cartridge from the
-  flash.
+- **Kept packed, read as the firmware's own data:** no records, no scan, no RAM kept. A cartridge's first
+  10 bytes are as a record holds them; each slot is its kind's commonest slot and the bytes that differ
+  from it (a mask, a bit a byte, then those bytes), and where each slot starts is kept. A slot is unpacked
+  into its reader's own buffer as it is read, so every reader takes it as it takes a slot of a cartridge
+  from the flash. The sound unpacks a slot whole only where a note starts (a voice's engine takes it); its
+  looks at an instrument at every note (is it there, its engine, its LEVEL) unpack the bytes they read.
 - **Their licences travel with the firmware:** ABOUT ([../ui/screens/settings.md](../ui/screens/settings.md))
   and the install page list them.
-- **Size:** 36 KB, in a firmware slot of 568 KB; what the firmware leaves of the slot is FWS's free part,
+- **Size:** 36,600 B as records, 21,050 B packed, in a firmware slot of 568 KB; what the firmware leaves of the slot is FWS's free part,
   the room it grows into ([store.md](store.md#where-things-go)).
 
 ## Deleting

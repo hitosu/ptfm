@@ -1162,12 +1162,13 @@ module.exports = async t => {
         c.cmds.push({ c: 0x90, v: r & 3 }, { c: 0x80, v: 0x40 + r });
         M.state.patterns[pc].cells[r * 16] = c;
     }
-    M.state.songs.push(Object.assign(M.newSong(), { name: "COMMANDS", tempo: 255, ticks: 1, order: [pc] }));
+    const scN = M.state.songs.indexOf(null);             /* (a free number: actions name a song by a byte) */
+    M.state.songs[scN] = Object.assign(M.newSong(), { name: "COMMANDS", tempo: 255, ticks: 1, order: [pc] });
     const AU = t.PTFM.audio, sent = { fx: 0, mix: 0 }, fx0 = AU.fxCmd, mix0 = AU.trackMix;
     AU.fxCmd = (...a) => { sent.fx++; return fx0(...a); };
     AU.trackMix = (...a) => { if (a[1] !== "pan") sent.mix++; return mix0(...a); };
-    const playFor = async () => { sent.fx = sent.mix = 0; P.playSong(M.state.songs.length - 1); await t.sleep(300); P.pauseAll(); };
-    U.song = M.state.songs.length - 1;
+    const playFor = async () => { sent.fx = sent.mix = 0; P.playSong(scN); await t.sleep(300); P.pauseAll(); };
+    U.song = scN;
     await toFx();
     for (let i = 0; i < 3 && U.screen.sub() !== "LIVE"; i++) await t.tap("SEQ");
     await t.key(1);                                          /* F#3: GATE, the effect the song's commands turn */
@@ -1275,7 +1276,7 @@ module.exports = async t => {
         AU.punch = p0; AU.fxBypass = b0; AU.fxWatch = w0; U.keyOn = k0;
         await t.homeKey(1);
     }
-    M.state.songs.pop(); M.state.patterns[pc] = null; U.song = 0xA0;
+    M.state.songs[scN] = null; M.state.patterns[pc] = null; U.song = 0xA0;
     await t.homeKey(5);
     U.setInst(0xA000);
     ok(!U.editing("inst", 0xA000), "INSTRUMENTS, browsing: nothing is being edited");

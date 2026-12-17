@@ -34,7 +34,7 @@ static int fusion_uses(uint8_t pat)
     for (int i = 0; i < n; i++) {
         rec_cart_t c;
         if (rec_cart(carts[i], &c) || c.kind != REC_FUSION) continue;
-        for (int s = 0; s < c.nslots; s++) { const uint8_t *sl = rec_slot(&c, (uint8_t)s); if (sl && rec_fusion_pattern(sl) == pat) k++; }
+        for (int s = 0; s < c.nslots; s++) { const uint8_t *sl = rec_slot(&c, (uint8_t)s, 0); if (sl && rec_fusion_pattern(sl) == pat) k++; }
     }
     return k;
 }
@@ -173,7 +173,7 @@ static void fusion_refs(uint8_t pat, int to)
         if (ui_cart_kind(carts[i]) != ENG_FUSION || ins_cart_copy(carts[i], &c, b, &len, 0)) continue;
         int hit = 0;
         for (int s = 0; s < c.nslots; s++) {
-            const uint8_t *sl = rec_slot(&c, (uint8_t)s);
+            const uint8_t *sl = rec_slot(&c, (uint8_t)s, 0);
             if (sl && rec_fusion_pattern(sl) == pat) {  /* (deleted, to < 0: FF, no pattern) */
                 b[rec_slot_at(&c, (uint8_t)s)] = (uint8_t)(to >= 0 ? to : 0xFF);
                 hit = 1;

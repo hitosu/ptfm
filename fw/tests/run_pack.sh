@@ -32,7 +32,7 @@ python3 -I tools/pack.py --dump dist/firmware/demo.ptfmdsk "$OUT/dump"      # de
 python3 -I tools/pack.py --builtin "$OUT/gen"
 # (the 11 synth cartridges and the empty FAVORITES FB: FUSION and its patterns are the demo disk's)
 grep -q "const int builtin_count = 12;" "$OUT/gen/builtin.c" || { echo "run_pack: builtin.c: not 12 records"; exit 1; }
-grep -q "{0x07, 0xfb, 0, 1, 10, bi_07_fb_0}" "$OUT/gen/builtin.c" || { echo "run_pack: builtin.c: no FAVORITES FB"; exit 1; }
+grep -q "{0x07, 0xfb, 0, 1, 10, bi_07_fb_0, 0}" "$OUT/gen/builtin.c" || { echo "run_pack: builtin.c: no FAVORITES FB"; exit 1; }
 if command -v gcc >/dev/null; then
     gcc -std=c99 -Wall -Wextra -Werror -c -Ifw/core -o "$OUT/builtin.o" "$OUT/gen/builtin.c"
 fi

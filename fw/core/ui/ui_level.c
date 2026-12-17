@@ -13,6 +13,7 @@
 #include "ui_data.h"
 #include "ed_inst.h"
 #include "ed_pat.h"
+#include "act.h"
 #include "../play/player.h"
 #include "../play/rec.h"
 #include "../store/store.h"
@@ -66,10 +67,15 @@ int ui_level_measure(uint8_t cart, int slot, int8_t *level)
     return 1;
 }
 
-static int set_level(uint8_t cart, int slot, int8_t lv)
+static int set_level(uint8_t cart, int slot, int8_t lv)  /* as the FIELD_SET of its LEVEL (AUTO LEVEL of a slot is recorded
+                                                         * so; AUTO LEVEL ALL's is not: no action yet) */
 {
-    uint8_t s[AL_SLOTS];
     int kind = ins_kind(cart);
+    if (al.one >= 0) {
+        int r = act_field(kind, cart, slot, ins_level_pos(kind), lv);
+        return r == ACT_FULL ? -2 : r == ACT_NOTMET ? -1 : 0;
+    }
+    uint8_t s[AL_SLOTS];
     if (!ins_slot_bytes(cart, slot, s)) return -1;
     ins_prm_t p = {TX("LEVEL"), 0, (uint16_t)ins_level_pos(kind), 8, PK_LEVEL, -128, 127, 0};
     if (ins_get(s, &p) == lv) return 0;

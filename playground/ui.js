@@ -37,7 +37,7 @@ PTFM.ui = (function () {
         place: 0xF000,
         pattern: M.EDITOR_PATTERN,                           /* (the EDITOR's: its own at first) */
         mutes: new Array(16).fill(false), solo: -1,
-        version: "1.2", dev: true,                           /* (fw/VERSION's number, checked by checks.js; the playground a dev build) */
+        version: "1.3", dev: true,                           /* (fw/VERSION's number, checked by checks.js; the playground a dev build) */
     };
     U.now = () => performance.now();
     U.set = k => M.state.settings[k];
@@ -196,7 +196,14 @@ PTFM.ui = (function () {
         if (m < 12 || m > 127) return;
         keyMax[n] = 0;
         keyAt[n] = U.now();
-        sounding[n] = PTFM.player.noteOn("k" + n, m, ref, U.keyVol(n), track);
+        if (ref === U.inst && track < 0) {           /* (the current instrument: NOTE_ON; another, a screen's own, a
+                                                     * preview: not an action) */
+            const A = PTFM.act;
+            A.byKey = n;
+            A.act(A.NOTE_ON, [m, U.keyVol(n)]);
+            A.byKey = null;
+            sounding[n] = true;
+        } else sounding[n] = PTFM.player.noteOn("k" + n, m, ref, U.keyVol(n), track);
     };
     const keyAt = new Array(27).fill(-1e9);     /* lit at once, before the sound's level comes back */
     /* key n played a note a screen took (LOOPS' stage): lit from its press, then by its note, as a key played freely */
@@ -222,7 +229,17 @@ PTFM.ui = (function () {
             if (!lvl[n]) keyMax[n] = 0;                          /* silent: the next note starts afresh */
         }
     }
-    U.keyOff = n => { PTFM.player.noteOff("k" + n); delete sounding[n]; };
+    U.keyOff = n => {
+        const m = U.midi(n), A = PTFM.act;
+        if (m >= 12 && m <= 127 && A.noteVoice(m) === "k" + n) A.act(A.NOTE_OFF, [m]);
+        else PTFM.player.noteOff("k" + n);
+        delete sounding[n];
+    };
+    /* NOTE_PRESSURE's gain (act.js) on the note's voice: a key's (the worklet's own per key) */
+    U.notePress = (m, g) => {
+        const v = /^k(\d+)$/.exec(PTFM.act.noteVoice(m) || "");
+        if (v && +v[1] < 20 && PTFM.audio.keyPress) PTFM.audio.keyPress(+v[1], g);
+    };
     /* the keys' pressure (fw/core/press.h, the FM-1's ui.c keys_press): every 5 ms each held key read, its own notes
      * louder, from its velocity's volume toward 127 at the most (heard only: what it wrote keeps its velocity) */
     const keyRd = new Array(20).fill(0), keyW = new Array(20).fill(0), keyPv = new Array(20).fill(0);   /* (keyPv: the
@@ -241,13 +258,15 @@ PTFM.ui = (function () {
             if (!(notes >> n & 1)) keyPv[n] = 0;
             [keyW[n], p] = PTFM.ctl.press(keyW[n], d, dt);
             if (p === was || m < 12 || m > 127 || !d) continue;
-            const vel = U.keyVol(n), pv = vel + Math.floor(((127 - vel) * p + 63) / 127);
-            if (PTFM.audio.keyPress) PTFM.audio.keyPress(n, Math.floor((pv * 256 + (vel >> 1)) / vel) / 256);
+            const vel = U.keyVol(n), pv = vel + Math.floor(((127 - vel) * p + 63) / 127), g = Math.floor((pv * 256 + (vel >> 1)) / vel);
             if (!keyPv[n]) keyPv[n] = vel;
-            if (U.screen.pressure && (pv >= keyPv[n] + 4 || pv + 4 <= keyPv[n] || (pv === vel && keyPv[n] !== vel))) {
-                keyPv[n] = pv;                           /* (written there: the EDITOR's take, LOOPS' stage) */
-                U.screen.pressure(n, pv);
-            }
+            if (pv >= keyPv[n] + 4 || pv + 4 <= keyPv[n] || (pv === vel && keyPv[n] !== vel)) {   /* (a step the screen takes
+                                                         * and a recording keeps: NOTE_PRESSURE) */
+                keyPv[n] = pv;
+                if (PTFM.act.noteVoice(m) === "k" + n) PTFM.act.act(PTFM.act.NOTE_PRESSURE, [m, g & 255, g >> 8]);
+                else if (PTFM.audio.keyPress) PTFM.audio.keyPress(n, g / 256);
+                if (U.screen.pressure) U.screen.pressure(n, pv);   /* (written there: the EDITOR's take, LOOPS' stage) */
+            } else if (PTFM.audio.keyPress) PTFM.audio.keyPress(n, g / 256);
         }
     }
     U.keyPressure = (n, reading) => { if (n >= 0 && n < 20) keyRd[n] = reading || 0; };
@@ -856,10 +875,7 @@ PTFM.ui = (function () {
      * left); LOOPS its loops', DJ each deck's */
     function solosMute() {
         if (U.screen.solosMute) return U.screen.solosMute();
-        if (U.solo < 0) return;
-        for (let t = 0; t < U.mutes.length; t++) U.mutes[t] = t !== U.solo;
-        U.solo = -1;
-        PTFM.player.mutesChanged();
+        PTFM.act.act(PTFM.act.SOLOS_TO_MUTES, [PTFM.act.tracks()]);
     }
     /* the black keys' screens, two a line by the keys' order, each as printed: `OP1: SONGS  OP2: EDITOR`
      * (the current screen white; a screen not built yet is left out) */
@@ -1278,9 +1294,8 @@ PTFM.ui = (function () {
         if (pcEnd() && (b === B.HOME || b === B.SEL)) { held.set(b, { t: U.now(), used: true }); return; }
         const t = U.now(), hc = home();
         if (b === B.ARP && pin.k != null && !pin.kept) {             /* a punch-in's key held: ARP holds it on */
-            pin.kept = true;
             held.set(b, { t, used: true });
-            U.toast(PTFM.cmds.PUNCHES[pin.k] + " HELD ON: ITS KEY STOPS IT");
+            PTFM.act.act(PTFM.act.PUNCH_HOLD, [pin.k]);
             return;
         }
         /* HOME's combination: PLAY back to the start, REC all sound off (both on press, tapped open or
@@ -1305,8 +1320,8 @@ PTFM.ui = (function () {
             if ((b === B.PLAY || b === B.REC) && member(hc, b === B.PLAY ? "play" : "rec")) {
                 if (hc.kind === "home") U.close(hc);
                 held.set(b, { t, used: true, cut: b === B.REC });
-                if (b === B.PLAY) PTFM.player.rewind();
-                else U.cut(true);
+                if (b === B.PLAY) PTFM.act.act(PTFM.act.REWIND, [PTFM.act.target()]);
+                else PTFM.act.act(PTFM.act.CUT_BEGIN);
                 return;
             }
             if (hc.kind !== "home") {
@@ -1339,7 +1354,7 @@ PTFM.ui = (function () {
             if (r === "done") { held.set(b, { t, used: true }); return; }
             /* held past the hold delay: stop, back to the start (7) */
             const h = { t, used: true };
-            h.timer = setTimeout(() => { if (held.get(b) === h) PTFM.player.stopToStart(); }, holdMs());
+            h.timer = setTimeout(() => { if (held.get(b) === h && PTFM.player.what) PTFM.act.act(PTFM.act.STOP_TO_START, [PTFM.act.target()]); }, holdMs());
             held.set(b, h);
             PTFM.player.playPress(U.screen.name);
             return;
@@ -1385,7 +1400,7 @@ PTFM.ui = (function () {
         if (b === B.SEL && pcFind() && pcFind().held) pcEnd();     /* (PRESETS' list opened with SEL held: gone with it) */
         if (b === B.GLO && ilFind() && ilFind().fav) ilEnd();     /* (the favourites' list GLO + PRESETS showed: gone with GLO) */
         clearTimeout(h.timer);
-        if (h.cut) U.cut(false);                                 /* (CUT let go: heard again) */
+        if (h.cut) PTFM.act.act(PTFM.act.CUT_END);               /* (CUT let go: heard again) */
         if (h.recUp) h.recUp();
         if (h.layerO) { U.unlayer(h.layerO); if (U.screen.layerUp) U.screen.layerUp(b); }   /* (DJ: LFO's, into the LFO pads) */
         if (h.custom) { if (U.screen.playUp) U.screen.playUp(h.used); return; }
@@ -1422,24 +1437,35 @@ PTFM.ui = (function () {
     /* the punch-ins played live (specs/ui/screens/fx.md#punch-in-effects): one at a time, while its key is
      * held; ARP pressed meanwhile holds it on after the key is let go, until its key or another punch-in's */
     const pin = { k: null, kept: false };
+    /* the actions PUNCH_BEGIN, PUNCH_HOLD, PUNCH_END (act.js; fw/core/ui/ui_punch.c's ui_punch_act): p[0] the punch-in;
+     * END's p[1] 1: replaced by the next BEGIN (no let-go of its own: the next press replaces it, as by hand) */
+    U.punchAct = function (id, p) {
+        const A = PTFM.act, k = p[0];
+        if (k > 15) return A.NOTMET;
+        if (id === A.PUNCH_BEGIN) {
+            if (pin.k === k && !pin.kept) return A.SKIP;
+            PTFM.audio.punch(k, true);                                  /* (another running is replaced) */
+            pin.k = U.punch = k; pin.kept = false;
+        } else if (pin.k !== k) return A.SKIP;
+        else if (id === A.PUNCH_HOLD) {
+            if (pin.kept) return A.SKIP;
+            pin.kept = true;
+            U.toast(PTFM.cmds.PUNCHES[k] + " HELD ON: ITS KEY STOPS IT");
+        } else {
+            if (!p[1]) PTFM.audio.punch(k, false);
+            pin.k = U.punch = null; pin.kept = false;
+        }
+        live();
+        return A.OK;
+    };
+    const endOf = (k, replaced) => PTFM.act.act(PTFM.act.PUNCH_END, [k, replaced]);
     function punchDown(k) {
-        if (pin.k === k && pin.kept) { punchOff(); return; }          /* its own key again: off */
-        PTFM.audio.punch(k, true);                                      /* (another running is replaced) */
-        pin.k = U.punch = k; pin.kept = false;
-        live();
+        if (pin.k === k && pin.kept) { endOf(k, 0); return; }         /* its own key again: off */
+        if (pin.k != null && pin.k !== k) endOf(pin.k, 1);              /* (another running: replaced, its end written) */
+        PTFM.act.act(PTFM.act.PUNCH_BEGIN, [k]);
     }
-    function punchUp(k) {
-        if (pin.k !== k || pin.kept) return;
-        PTFM.audio.punch(k, false);
-        pin.k = U.punch = null;
-        live();
-    }
-    function punchOff() {
-        if (pin.k == null) return;
-        PTFM.audio.punch(pin.k, false);
-        pin.k = U.punch = null; pin.kept = false;
-        live();
-    }
+    function punchUp(k) { if (pin.k === k && !pin.kept) endOf(k, 0); }
+    function punchOff() { if (pin.k != null) endOf(pin.k, 0); }
     U.punchDown = punchDown; U.punchUp = punchUp; U.punchOff = punchOff;
     /* all sound off: every voice let go at once, a held-on punch-in too */
     U.allSoundOff = function () { PTFM.player.allSoundOff(); punchOff(); U.toast("ALL SOUND OFF"); };
@@ -1447,7 +1473,8 @@ PTFM.ui = (function () {
      * on unheard; let go, heard again, the effects starting dry. Held 2 s, every effect of the setup FX would edit from
      * this screen is switched off: an edit (SAVE keeps it, REVERT brings them back; none on: only the toast) */
     let cutFx = null;
-    U.cut = function (on) {
+    U.cutAct = function (on) {                   /* CUT_BEGIN / CUT_END (act.js) */
+        if (!!U.cutOn === !!on) return PTFM.act.SKIP;
         U.cutOn = !!on;
         clearTimeout(cutFx);
         cutFx = null;
@@ -1456,11 +1483,15 @@ PTFM.ui = (function () {
             cutFx = setTimeout(cutFxOff, 2000);
         }
         U.hush();
+        return PTFM.act.OK;
     };
+    U.cut = on => PTFM.act.act(on ? PTFM.act.CUT_BEGIN : PTFM.act.CUT_END);
     function cutFxOff() {
         if (!U.cutOn) return;
-        const s = PTFM.audio.fxSong();
-        if (s && Object.values(s.fx.on).some(Boolean)) U.edit(() => { for (const k of Object.keys(s.fx.on)) s.fx.on[k] = false; });
+        const s = PTFM.audio.fxSong(), A = PTFM.act;
+        if (!s) return;
+        const r = A.act(A.CUT_EFFECTS_OFF, A.recOf(s));   /* (none on: skipped, no edit) */
+        if (r === A.FULL || r === A.NOTMET) return;
         U.toast("SOUND CUT, EFFECTS OFF");
     }
     U.punchKept = () => pin.kept;
@@ -1525,7 +1556,10 @@ PTFM.ui = (function () {
             if (k.held) { /* solo: on at the hold */ }
             else if (k.solo) solo(k.t);                                 /* SEQ switched the white keys to solo */
             else if (U.screen.muteKey) U.screen.muteKey(k.t);          /* LOOPS: white key n mutes loop n */
-            else { U.mutes[k.t] = !U.mutes[k.t]; U.toast("TRACK " + M.hex(k.t) + (U.mutes[k.t] ? " MUTED" : " ON")); PTFM.player.mutesChanged(); }
+            else {
+                PTFM.act.act(PTFM.act.MUTE, [PTFM.act.tracks(), k.t, U.mutes[k.t] ? 0 : 1]);
+                U.toast("TRACK " + M.hex(k.t) + (U.mutes[k.t] ? " MUTED" : " ON"));
+            }
         } else if (k.kind === "punch") punchUp(k.k);
         else if (k.kind === "overlay") { if (k.o.key) k.o.key(n, false); }
         /* a key's release goes to the screen that took its press, though the screen changed meanwhile (FX
@@ -1536,9 +1570,8 @@ PTFM.ui = (function () {
     }
     function solo(t) {
         if (U.screen.soloKey) return U.screen.soloKey(t);   /* DJ: a deck's track, within its deck */
-        U.solo = U.solo === t ? -1 : t;
+        PTFM.act.act(PTFM.act.SOLO, [PTFM.act.tracks(), U.solo === t ? 0xFF : t]);
         U.toast(U.solo < 0 ? "SOLO OFF" : "TRACK " + M.hex(t) + " SOLO");
-        PTFM.player.mutesChanged();
     }
     U.keysHeld = () => Object.keys(keyUse).filter(n => ["play", "screen-key", "arp"].includes(keyUse[n].kind)).map(Number);
 

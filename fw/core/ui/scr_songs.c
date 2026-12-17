@@ -10,6 +10,7 @@
 #include "fxdef.h"
 #include "ed_pat.h"
 #include "ui_ed.h"
+#include "act.h"
 #include "../play/player.h"
 #include "../store/store.h"
 
@@ -80,37 +81,26 @@ static const char *p_rpb(void) { props_get(); ui_fmt(pv, sizeof pv, "%d", ps.rpb
 static const char *p_swing(void) { props_get(); ui_fmt(pv, sizeof pv, "%d %%", ps.swing); return pv; }
 static const char *p_end(void) { props_get(); return ps.flags & 1 ? T("STOP") : T("LOOP"); }
 static const char *p_from(void) { props_get(); ui_fmt(pv, sizeof pv, T("POSITION %02X"), ps.loop_from); return pv; }
-static void change_byte(int at, int d, int lo, int hi)
+static void change_byte(int at, int d, int lo, int hi)  /* (a FIELD_SET: the record's byte, its value) */
 {
-    if (!load(ui_cur.song)) return;
-    int v = ui_clamp(rec[at] + d, lo, hi);
-    if (v == rec[at]) return;
-    rec[at] = (uint8_t)v;
-    if (!put(ui_cur.song)) song_changed(ui_cur.song);
+    if (load(ui_cur.song)) act_field(REC_SONG, ui_cur.song, AF_PROPS, at, ui_clamp((at == 12 ? rec[12] | rec[13] << 8 : rec[at]) + d, lo, hi));
 }
-static void c_tempo(int d, int c)
-{
-    if (!load(ui_cur.song)) return;
-    int t = ui_clamp((rec[12] | rec[13] << 8) + d * (c ? 10 : 1), (int)REC_TEMPO_MIN, (int)REC_TEMPO_MAX);
-    rec[12] = (uint8_t)t; rec[13] = (uint8_t)(t >> 8);
-    if (!put(ui_cur.song)) song_changed(ui_cur.song);
-}
+static void c_tempo(int d, int c) { change_byte(12, d * (c ? 10 : 1), (int)REC_TEMPO_MIN, (int)REC_TEMPO_MAX); }
 static void c_ticks(int d, int c) { (void)c; change_byte(14, d, 1, 31); }
 static void c_rpb(int d, int c) { (void)c; change_byte(15, d, 1, 16); }
 static void c_swing(int d, int c) { change_byte(16, d * (c ? 5 : 1), 50, 75); }
 static void c_end(int d, int c)
 {
     (void)d; (void)c;
-    if (!load(ui_cur.song)) return;
-    rec[17] ^= 1;
-    if (!put(ui_cur.song)) song_changed(ui_cur.song);
+    if (load(ui_cur.song)) act_field(REC_SONG, ui_cur.song, AF_PROPS, 17, ~rec[17] & 1);
 }
 static void c_from(int d, int c) { (void)c; if (load(ui_cur.song)) change_byte(18, d, 0, rec[20]); }
 static void renamed(const char *name)
 {
-    if (!name || !load(ui_cur.song)) return;
-    ui_put_name6(rec, 0, 16, name[0] ? name : T("NO NAME"));
-    if (!put(ui_cur.song)) song_changed(ui_cur.song);
+    uint8_t a[17] = {ui_cur.song};
+    if (!name) return;
+    for (int i = 0; i < 16 && name[i]; i++) a[1 + i] = (uint8_t)name[i];
+    act(A_SONG_RENAME, a, 17);
 }
 static void rename(void)
 {
@@ -141,38 +131,58 @@ static char del_row[20], del_note[20], del_name[17], del_foot[33];  /* (kept: th
 static const char *del_title(const ui_check_t *r, int n) { (void)r; (void)n; return ui_txt_h(TX("DELETE SONG #?"), ui_cur.song); }
 static void deleted(int a, ui_check_t *rows)
 {
-    if (a != 1) return;
-    uint8_t num = ui_cur.song, own[32];
+    uint8_t d[2] = {ui_cur.song, rows[0].on};
+    if (a == 1) act(A_SONG_DELETE, d, 2);
+}
+static int song_delete(uint8_t num, int pats)
+{
+    uint8_t own[32];
     int k = index_of(num), sh;
-    if (k < 0) return;
+    if (k < 0) return ACT_NOTMET;
     ui_song_own(num, own, del_note, &sh);               /* (as asked: nothing changed meanwhile) */
     player_state_t st;
     ui_player_state(&st);
     if (st.what == PL_SONG && st.playing && st.song == num) player_pause();
     ui_edit_del(REC_SONG, num, 0);                      /* (its number free: the others keep theirs) */
     int np = 0;
-    if (rows[0].on) for (int p = 0; p < 0xF0; p++)
+    if (pats) for (int p = 0; p < 0xF0; p++)
         if (own[p >> 3] >> (p & 7) & 1) { ui_edit_del(REC_PATTERN, (uint8_t)p, 0); np++; }
     refresh();
-    ui_cur.song = nsongs ? nums[ui_clamp(k, 0, nsongs - 1)] : 0;
+    if (ui_cur.song == num) ui_cur.song = nsongs ? nums[ui_clamp(k, 0, nsongs - 1)] : 0;
     picked = 0;
     player_song_changed(num);
     if (np == 1) ui_toast(ui_txt_h(TX("SONG # DELETED, 1 PATTERN TOO"), num));
     else if (np) ui_toast(ui_txt_v(ui_txt_h(TX("SONG # DELETED, # PATTERNS TOO"), num), ui_dec(np)));
+    return ACT_OK;
 }
 /* NEW's pattern list picked (specs/ui/screens/songs.md): the song made at the smallest number free, its one position the
  * pattern picked, or a new empty one (8 tracks x 64 rows at the first free number) */
 static void new_song_with(int pat)
 {
-    int n = ui_free_song();
+    int n = ui_free_song(), f = pat == ED_PICK_NEW ? rec_free_pattern() : 0xFF;
     if (n < 0) { ui_toast_t(TX("NO FREE SONG NUMBER")); return; }   /* (FE: the keys' song) */
-    if (pat == ED_PICK_NEW) {
-        int f = rec_free_pattern();
-        uint8_t p[5] = {8, 63, 1, 0, 0};
-        if (f < 0) { ui_toast_t(TX("NO FREE PATTERN")); return; }
-        if (ui_edit_put(REC_PATTERN, (uint8_t)f, 0, 1, p, sizeof p)) return;
-        pat = f;
-    }
+    if (f < 0) { ui_toast_t(TX("NO FREE PATTERN")); return; }
+    uint8_t a[3] = {(uint8_t)(pat == ED_PICK_NEW ? 0xFF : pat), (uint8_t)n, (uint8_t)f};   /* (a new pattern: FF, then the
+                                                             * number it takes) */
+    act(A_SONG_NEW, a, 3);
+}
+static int sput(uint8_t n)                              /* the record put: ACT_* */
+{
+    int r = put(n);
+    if (!r) song_changed(n);
+    return r == -2 ? ACT_FULL : r ? ACT_NOTMET : ACT_OK;
+}
+static int pat_new(int f, int tr, int rows)             /* PATTERN_NEW: empty, tr x rows */
+{
+    uint8_t p[5] = {(uint8_t)tr, (uint8_t)(rows - 1), 1, 0, 0};
+    if (f != rec_free_pattern() || tr < 1 || tr > 16 || rows < 1 || rows > 128) return ACT_NOTMET;
+    int r = ui_edit_put(REC_PATTERN, (uint8_t)f, 0, 1, p, sizeof p);
+    return r == -2 ? ACT_FULL : r ? ACT_NOTMET : ACT_OK;
+}
+static int song_new(int pat, int n, int f)
+{
+    if (n != ui_free_song() || (pat == 0xFF ? 0 : !ui_pattern_rows((uint8_t)pat))) return ACT_NOTMET;
+    if (pat == 0xFF) { int r = pat_new(f, 8, 64); if (r) return r; pat = f; }
     memset(rec, 0, 21 + 1 + 1 + 64 + 8);
     ui_put_name6(rec, 0, 16, T("NEW SONG"));
     rec[12] = 120; rec[13] = 0;                         /* TEMPO 120 */
@@ -182,7 +192,9 @@ static void new_song_with(int pat)
     fxd_default(rec + 23);                              /* then the FX setup, a new song's (only LIMITER on) */
     rlen = 23 + 64 + 8;                                 /* (and the spare bytes) */
     rver = 1;
-    if (!put((uint8_t)n)) { refresh(); ui_cur.song = (uint8_t)n; pos = 0; picked = 0; }
+    int r = sput((uint8_t)n);
+    if (!r) { refresh(); ui_cur.song = (uint8_t)n; pos = 0; picked = 0; }
+    return r;
 }
 static void list_pick(int id)
 {
@@ -196,20 +208,8 @@ static void list_pick(int id)
         if (k < 0) return;
         int n = ui_free_song();                         /* (the smallest number free, as everything made) */
         if (n < 0) { ui_toast_t(TX("NO FREE SONG NUMBER")); return; }
-        if (load(nums[k])) {
-            ui_song_t s;
-            char nm[20];
-            ui_song(nums[k], &s);
-            ui_fmt(nm, sizeof nm, "%s", s.name);
-            nm[12] = 0;
-            int e = (int)strlen(nm);
-            while (e && nm[e - 1] == ' ') nm[--e] = 0;
-            ui_fmt(nm + e, (int)sizeof nm - e, " 2");
-            ui_put_name6(rec, 0, 16, nm);
-            if (!put((uint8_t)n)) ui_cur.song = (uint8_t)n;
-        }
-        refresh();
-        pos = 0; picked = 0;
+        uint8_t a[2] = {nums[k], (uint8_t)n};
+        act(A_SONG_CLONE, a, 2);
         return;
     }
     case M_MOVE:
@@ -230,7 +230,7 @@ static void list_pick(int id)
         return;
     }
     case M_RENAME: rename(); return;
-    case M_UNLOAD: ui_unload_song(); return;
+    case M_UNLOAD: act(A_UNLOAD_SONG, 0, 0); return;
     case M_REVERT: song_revert_ask(); return;
     }
 }
@@ -246,14 +246,18 @@ static void list_menu(void)
 /* MOVE: the song afloat put down at its new place; the ones between shift a number */
 static void put_down(void)
 {
-    int from = mv_from, at = mv_at;
+    uint8_t a[2] = {nums[mv_from], nums[mv_at]};
     mv_from = -1;
-    if (at == from) return;
+    if (a[0] != a[1]) act(A_SONG_MOVE, a, 2);
+}
+static int song_move(int from, int at)                  /* (list indexes) */
+{
     uint8_t *keep = KEEP;
     uint32_t klen;
     uint8_t kver;
-    const uint8_t *p = store_get(REC_SONG, nums[from], 0, &klen, &kver);
-    if (!p || klen > REC_MAX) return;
+    const uint8_t *p = from < 0 || at < 0 ? 0 : store_get(REC_SONG, nums[from], 0, &klen, &kver);
+    if (!p || klen > REC_MAX) return ACT_NOTMET;
+    if (from == at) return ACT_SKIP;
     memcpy(keep, p, klen);
     if (from < at) for (int i = from; i < at; i++) copy_song(nums[i], nums[i + 1]);
     else for (int i = from; i > at; i--) copy_song(nums[i], nums[i - 1]);
@@ -261,6 +265,7 @@ static void put_down(void)
     ui_cur.song = nums[at];
     for (int i = 0; i < nsongs; i++) player_song_changed(nums[i]);
     ui_toast(ui_txt_h(TX("SONG MOVED TO #"), nums[at]));
+    return ACT_OK;
 }
 
 /* ---- the order (EDIT): HOME drops what changed in it, and the patterns made meanwhile ---- */
@@ -269,75 +274,64 @@ static void put_down(void)
 static uint8_t sess_made[16], sess_nmade;
 static void order_begin(void)
 {
-    ui_edit_session_of(REC_SONG, ui_cur.song);
-    sess_nmade = 0;
+    uint8_t a[2] = {AE_SONG_ORDER, ui_cur.song};
+    if (act(A_EDIT_BEGIN, a, 2)) return;
     order_mode = 1;
     pos = start_pos();
 }
-static void order_keep(void)
+static void order_end(int keep)                         /* EDIT keeps the changes, HOME drops them */
 {
-    order_mode = 0;
-    ui_edit_session(0);
-}
-static void order_drop(void)
-{
+    uint8_t a[2] = {AE_SONG_ORDER, (uint8_t)keep};
     int made = sess_nmade;
     order_mode = 0;
-    for (int i = 0; i < sess_nmade; i++) ui_edit_del(REC_PATTERN, sess_made[i], 0);    /* (made here: they go) */
-    sess_nmade = 0;
-    if (!ui_edit_session_drop() && made) ui_toast_t(TX("CHANGES DROPPED"));
-    song_changed(ui_cur.song);
+    act(A_EDIT_END, a, 2);
+    if (!keep && made) ui_toast_t(TX("CHANGES DROPPED"));
 }
-static void order_edit(void (*fn)(uint8_t *order, int *n))
+static int order_do(int song, int op, int at, int pat)  /* SONG_ORDER */
 {
-    if (!load(ui_cur.song)) return;
     uint8_t order[256];
+    if (op > SO_AFTER || !load((uint8_t)song)) return ACT_NOTMET;
     int n = rec[20] + 1;
+    if (at >= n || (op == SO_REMOVE ? n <= 1 : op != SO_SET && n >= 256)) return ACT_NOTMET;
     memcpy(order, rec + 21, (size_t)n);
-    fn(order, &n);
+    if (op == SO_SET) {
+        if (order[at] == pat) return ACT_SKIP;
+        order[at] = (uint8_t)pat;
+    } else if (op == SO_REMOVE) {
+        memmove(order + at, order + at + 1, (size_t)(n - at - 1));
+        n--;
+    } else {                                            /* INSERT: the position doubled; AFTER: pat in after it */
+        int i = at + (op == SO_AFTER);
+        uint8_t v = op == SO_INSERT ? order[at] : (uint8_t)pat;
+        memmove(order + i + 1, order + i, (size_t)(n - i));
+        order[i] = v;
+        n++;
+    }
     set_order(order, n);
-    if (!put(ui_cur.song)) song_changed(ui_cur.song);
+    return sput((uint8_t)song);
 }
 static int arg_pat;
-static void o_set(uint8_t *o, int *n) { (void)n; o[pos] = (uint8_t)arg_pat; }
-static void o_remove(uint8_t *o, int *n)
+static void order_edit(int op)                          /* at the cursor; AFTER: the cursor onto it */
 {
-    if (*n <= 1) return;
-    memmove(o + pos, o + pos + 1, (size_t)(*n - pos - 1));
-    (*n)--;
-    pos = ui_clamp(pos, 0, *n - 1);
-}
-static void o_insert(uint8_t *o, int *n)
-{
-    if (*n >= 256) return;
-    memmove(o + pos + 1, o + pos, (size_t)(*n - pos));
-    (*n)++;
-}
-static void o_after(uint8_t *o, int *n)                 /* arg_pat in after the position, the cursor onto it */
-{
-    if (*n >= 256) return;
-    memmove(o + pos + 2, o + pos + 1, (size_t)(*n - pos - 1));
-    o[pos + 1] = (uint8_t)arg_pat;
-    (*n)++;
-    pos++;
+    uint8_t a[4] = {ui_cur.song, (uint8_t)op, (uint8_t)pos, (uint8_t)arg_pat};
+    if (act(A_SONG_ORDER, a, 4)) return;
+    pos += op == SO_AFTER;
+    if (op == SO_REMOVE && ui_song(ui_cur.song, &ps)) pos = ui_clamp(pos, 0, ps.npos - 1);
 }
 static int new_pattern(int like)
 {
     int f = rec_free_pattern();
     if (f < 0) { ui_toast_t(TX("NO FREE PATTERN")); return -1; }
     int tr = like >= 0 ? ui_pattern_tracks((uint8_t)like) : 0, rows = like >= 0 ? ui_pattern_rows((uint8_t)like) : 0;
-    uint8_t p[5] = {(uint8_t)(tr ? tr : 8), (uint8_t)((rows ? rows : 64) - 1), 1, 0, 0};
-    if (ui_edit_put(REC_PATTERN, (uint8_t)f, 0, 1, p, sizeof p)) return -1;
-    if (sess_nmade < 16) sess_made[sess_nmade++] = (uint8_t)f;
-    return f;
+    uint8_t a[3] = {(uint8_t)f, (uint8_t)(tr ? tr : 8), (uint8_t)((rows ? rows : 64) - 1)};
+    return act(A_PATTERN_NEW, a, 3) ? -1 : f;
 }
 static int clone_pattern(int src)
 {
     int f = rec_free_pattern();
     if (f < 0) { ui_toast_t(TX("NO FREE PATTERN")); return -1; }
-    if (ed_copy_pattern((uint8_t)src, (uint8_t)f)) return -1;
-    if (sess_nmade < 16) sess_made[sess_nmade++] = (uint8_t)f;
-    return f;
+    uint8_t a[2] = {(uint8_t)src, (uint8_t)f};
+    return act(A_PATTERN_CLONE, a, 2) ? -1 : f;
 }
 enum { O_EDIT = 1, O_NEW, O_INSERT, O_DELETE, O_COPY, O_PASTE, O_CLONE, O_REVERT };
 /* REVERT (specs/ui/saving.md#revert): the song as saved, its record whole (its order, name, properties, mixer and FX
@@ -378,19 +372,19 @@ static void order_pick(int id)
         int f = new_pattern(here);
         if (f < 0) return;
         arg_pat = f;
-        order_edit(o_after);
+        order_edit(SO_AFTER);
         ui_toast(ui_txt_h(TX("PATTERN # MADE"), f));
         return;
     }
-    case O_INSERT: order_edit(o_insert); return;
-    case O_DELETE: order_edit(o_remove); return;
+    case O_INSERT: order_edit(SO_INSERT); return;
+    case O_DELETE: order_edit(SO_REMOVE); return;
     case O_COPY: clip = here; ui_toast(ui_txt_h(TX("PATTERN # COPIED"), here)); return;
-    case O_PASTE: arg_pat = clip; order_edit(o_after); return;
+    case O_PASTE: arg_pat = clip; order_edit(SO_AFTER); return;
     case O_CLONE: {
         int f = clone_pattern(here);
         if (f < 0) return;
         arg_pat = f;
-        order_edit(o_set);
+        order_edit(SO_SET);
         ui_toast(ui_txt_v(ui_txt_h(TX("# CLONED TO #"), here), ui_hex2(f)));
         return;
     }
@@ -423,7 +417,7 @@ static void env_go(void)
 }
 static void env_pick(int pat)
 {
-    if (order_mode) { arg_pat = pat; order_edit(o_set); return; }
+    if (order_mode) { arg_pat = pat; order_edit(SO_SET); return; }
     env_to = pat;
     ed_own_ask(env_go);                 /* (the EDITOR's own pattern's warning first) */
 }
@@ -458,6 +452,7 @@ static uint8_t song_after(uint8_t song)
     return 0xFF;
 }
 static void mode_to_player(uint8_t song) { player_end_mode((uint8_t)(PL_END_ONCE + ui_cur.play_mode), song_after(song)); }
+void ui_songs_mode(uint8_t song) { mode_to_player(song); }
 /* the main loop, on every screen: PLAY NEXT's next song kept up for the player as each song starts (and every second,
  * the list may change); the cursor follows the song that plays, on SONGS' list (not in an order being edited, nor
  * with a song afloat) */
@@ -505,7 +500,7 @@ static void knob(int e, int s, int coarse)
         if (!n) return;
         i = ui_clamp(i + s * (coarse ? 8 : 1), 0, n - 1);
         arg_pat = pn[i];
-        order_edit(o_set);
+        order_edit(SO_SET);
         ui_show_knob_t(TX("K1 PATTERN"), ui_hex2(pn[i]));
     }
 }
@@ -516,8 +511,7 @@ static int play_down(void)
     if (st.playing && playing_here(&st) && (!picked || order_mode)) { player_pause(); return 2; }
     int from = picked && !order_mode ? start_pos() : -1;
     picked = 0;
-    mode_to_player(ui_cur.song);                        /* (the play mode takes hold: PLAY starts the song here) */
-    ui_play_song(ui_cur.song, from);
+    ui_play_song_m(ui_cur.song, from, 1);               /* (the play mode takes hold: PLAY starts the song here) */
     return 2;
 }
 static int can_play(void) { ui_song_t s; return ui_song(ui_cur.song, &s) && s.npos > 0; }
@@ -525,17 +519,14 @@ static int tap(int b)
 {
     if (mv_from >= 0) { if (b == B_SEL) put_down(); return 1; }     /* a song afloat: only SEL (and HOME) */
     if (b == B_EDIT) {
-        if (order_mode) { order_keep(); return 1; }     /* keeping the changes */
+        if (order_mode) { order_end(1); return 1; }     /* keeping the changes */
         if (ui_song(ui_cur.song, &ps)) order_begin();
         return 1;
     }
     if (b == B_GLO) { if (ui_song(ui_cur.song, &ps)) props(); return 1; }
     if (b == B_SEQ) {                                   /* the play mode, round; at once on the songs playing */
-        ui_cur.play_mode = (uint8_t)((ui_cur.play_mode + 1) % 3);
-        ui_toast(ui_cur.play_mode == 1 ? T("REPEAT SONG") : ui_cur.play_mode == 2 ? T("PLAY NEXT") : T("ONE PLAY"));
-        player_state_t st;
-        ui_player_state(&st);
-        if (st.what == PL_SONG) mode_to_player(st.song);
+        uint8_t a[1] = {(uint8_t)((ui_cur.play_mode + 1) % 3)};
+        act(A_SONGS_PLAY_MODE, a, 1);
         return 1;
     }
     if (b == B_SEL) { if (order_mode) order_menu(); else list_menu(); return 1; }
@@ -545,14 +536,14 @@ static int tap(int b)
         ed_pattern_list(T("PATTERNS"), cur_pat, env_pick, B_ENV, -1);
         return 1;
     }
-    if (b == B_LFO && order_mode) { order_edit(o_remove); return 1; }
+    if (b == B_LFO && order_mode) { order_edit(SO_REMOVE); return 1; }
     (void)not_yet;
     return 0;
 }
 static int back(void)
 {
     if (mv_from >= 0) { mv_from = -1; ui_toast_t(TX("NOT MOVED")); return 1; }
-    if (order_mode) { order_drop(); return 1; }
+    if (order_mode) { order_end(0); return 1; }
     return 0;
 }
 static const char *footer(uint8_t *col)
@@ -640,6 +631,97 @@ static void draw(void)
         }
     }
     if (!s.npos) g_text(22, y1 + 14, &FONT_T, T("EMPTY: ENV ADDS A PATTERN"), C_DGREY);
+}
+
+/* ---- the actions (none needs the screen): SONGS' list and order, PLAYBACK's step, speed and volume ---- */
+static int song_clone(int from, int n)
+{
+    ui_song_t s;
+    char nm[20];
+    if (n != ui_free_song() || !ui_song((uint8_t)from, &s) || !load((uint8_t)from)) return ACT_NOTMET;
+    ui_fmt(nm, sizeof nm, "%s", s.name);
+    nm[12] = 0;
+    int e = (int)strlen(nm);
+    while (e && nm[e - 1] == ' ') nm[--e] = 0;
+    ui_fmt(nm + e, (int)sizeof nm - e, " 2");
+    ui_put_name6(rec, 0, 16, nm);
+    int r = sput((uint8_t)n);
+    refresh();
+    if (!r) { ui_cur.song = (uint8_t)n; pos = 0; picked = 0; }
+    return r;
+}
+int so_field(int num, int f, int32_t v)                 /* the record's byte f: TEMPO (12, 2 B), TICKS A ROW, ROWS A BEAT,
+                                                         * SWING, AT THE END (17's bit 0), LOOP FROM */
+{
+    if (!load((uint8_t)num) || f < 12 || f > 18 || f == 13) return ACT_NOTMET;
+    static const uint8_t LO[7] = {0, 0, 1, 1, 50, 0, 0}, HI[7] = {0, 0, 31, 16, 75, 1, 0};
+    int lo = f == 12 ? (int)REC_TEMPO_MIN : LO[f - 12], hi = f == 12 ? (int)REC_TEMPO_MAX : f == 18 ? rec[20] : HI[f - 12];
+    int old = f == 12 ? rec[12] | rec[13] << 8 : f == 17 ? rec[17] & 1 : rec[f];
+    if (v < lo || v > hi) return ACT_NOTMET;
+    if (v == old) return ACT_SKIP;
+    if (f == 12) rec[13] = (uint8_t)(v >> 8);
+    rec[f] = (uint8_t)(f == 17 ? (rec[17] & ~1) | v : v);
+    return sput((uint8_t)num);
+}
+int so_act(int id, const uint8_t *p)
+{
+    player_state_t st;
+    ui_player_state(&st);
+    int held = st.what == PL_SONG || st.what == PL_LOOP, r;
+    switch (id) {
+    case A_SONG_NEW: return song_new(p[0], p[1], p[2]);  /* its pattern (FF: a new one), the numbers it made */
+    case A_SONG_CLONE: return song_clone(p[0], p[1]);   /* song, the number it made */
+    case A_SONG_MOVE: refresh(); return song_move(index_of(p[0]), index_of(p[1]));   /* song, the one at its new place */
+    case A_SONG_DELETE: refresh(); return song_delete(p[0], p[1]);   /* song, its patterns too */
+    case A_SONG_RENAME: {                               /* song, its name (16 B, 0 after it; empty: NO NAME) */
+        char nm[17];
+        if (!load(p[0])) return ACT_NOTMET;
+        memcpy(nm, p + 1, 16); nm[16] = 0;
+        ui_put_name6(rec, 0, 16, nm[0] ? nm : T("NO NAME"));
+        return sput(p[0]);
+    }
+    case A_SONG_ORDER: return order_do(p[0], p[1], p[2], p[3]);   /* song, SO_*, the position, a pattern */
+    case A_PATTERN_NEW: r = pat_new(p[0], p[1], p[2] + 1); break;  /* the number it made, tracks, rows - 1 */
+    case A_PATTERN_CLONE:                               /* pattern, the number it made */
+        if (p[1] != rec_free_pattern() || !ui_pattern_rows(p[0])) return ACT_NOTMET;
+        r = ed_copy_pattern(p[0], p[1]) ? ACT_FULL : ACT_OK;
+        break;
+    case A_EDIT_BEGIN:                                  /* SONGS' order: the song's copy, the patterns made in it */
+        if (!ui_song(p[1], &ps)) return ACT_NOTMET;
+        ui_edit_session_of(REC_SONG, p[1]);
+        sess_nmade = 0;
+        return ACT_OK;
+    case A_EDIT_END:                                    /* kept, or dropped: the patterns made in it go */
+        if (p[1]) { ui_edit_session(0); return ACT_OK; }
+        for (int i = 0; i < sess_nmade; i++) ui_edit_del(REC_PATTERN, sess_made[i], 0);
+        sess_nmade = 0;
+        ui_edit_session_drop();
+        if (st.what == PL_SONG) song_changed(st.song);
+        ui_dirty();
+        return ACT_OK;
+    case A_SONGS_PLAY_MODE:                             /* ONE PLAY, REPEAT SONG, PLAY NEXT: at once on a song playing */
+        if (p[0] > 2) return ACT_NOTMET;
+        if (p[0] == ui_cur.play_mode) return ACT_SKIP;
+        ui_cur.play_mode = p[0];
+        ui_toast(p[0] == 1 ? T("REPEAT SONG") : p[0] == 2 ? T("PLAY NEXT") : T("ONE PLAY"));
+        if (st.what == PL_SONG) mode_to_player(st.song);
+        return ACT_OK;
+    case A_UNLOAD_SONG: if (!ui_song_held()) return ACT_NOTMET; ui_unload_song(); return ACT_OK;
+    case A_SONG_STEP: if (!held) return ACT_NOTMET; player_step((int8_t)p[0] > 0 ? 1 : -1); return ACT_OK;   /* +1 / -1 */
+    case A_SONG_SPEED: {                                /* a share of its TEMPO, x 65536 (3 B) */
+        uint32_t q = (uint32_t)(p[0] | p[1] << 8 | p[2] << 16);
+        if (!held || !q) return ACT_NOTMET;
+        player_tempo_share(q);
+        return ACT_OK;
+    }
+    case A_SONG_VOLUME:                                 /* dB, +6..-24, under: OFF */
+        if (!held || (int8_t)p[0] > 6) return ACT_NOTMET;
+        player_song_volume((int8_t)p[0] < -25 ? -25 : (int8_t)p[0]);
+        return ACT_OK;
+    default: return ACT_NOTMET;
+    }
+    if (!r && sess_nmade < 16) sess_made[sess_nmade++] = id == A_PATTERN_NEW ? p[0] : p[1];   /* (an order's HOME drops it) */
+    return r;
 }
 
 /* the state's cursor (specs/connections.md#the-state): the current song, the position PLAY starts from */

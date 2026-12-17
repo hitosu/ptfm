@@ -882,8 +882,15 @@ static uint8_t pl_ksamp2[2][PL_KEYS_SAMPLE_BYTES];
 static const uint8_t *volatile pl_ksamp_at;
 #define PL_IS_KSAMP(in) ((in).cart == PL_KEYS_SAMPLE_CART && (in).slot == PL_KEYS_SAMPLE_SLOT)
 
+/* a cartridge kind's engine */
+static inline uint32_t pl_kind_engine(uint32_t kind)
+{
+    return kind == REC_DX7 ? EN_DX7 : kind == REC_JUNO ? EN_JUNO : kind == REC_TB303 ? EN_TB
+         : kind == REC_SAMPLER ? EN_SAMP : kind == REC_CHIP ? EN_CHIP : EN_FUS;
+}
+
 /* an instrument's engine and its slot's bytes (EN_NONE: none there) */
-static PLAT_COLD uint32_t pl_engine(pl_inst_t in, const uint8_t **slot)
+static PLAT_COLD uint32_t pl_engine_at(pl_inst_t in, const uint8_t **slot, uint8_t *buf)   /* (buf: REC_SLOT_BUF bytes) */
 {
     if (PL_RARE(PL_IS_KSAMP(in))) {
         const uint8_t *k = pl_ksamp_at;
@@ -892,24 +899,31 @@ static PLAT_COLD uint32_t pl_engine(pl_inst_t in, const uint8_t **slot)
         return k ? EN_SAMP : EN_NONE;
     }
     const rec_cart_t *c = pl_cart(in.cart);
-    const uint8_t *s = c ? rec_slot(c, in.slot) : 0;
+    const uint8_t *s = c ? rec_slot(c, in.slot, buf) : 0;
     if (slot)
         *slot = s;
-    if (!s)
-        return EN_NONE;
-    return c->kind == REC_DX7 ? EN_DX7 : c->kind == REC_JUNO ? EN_JUNO : c->kind == REC_TB303 ? EN_TB
-         : c->kind == REC_SAMPLER ? EN_SAMP : c->kind == REC_CHIP ? EN_CHIP : EN_FUS;
+    return s ? pl_kind_engine(c->kind) : EN_NONE;
 }
 
-static int32_t pl_level_q12(pl_inst_t in)    /* its LEVEL as a gain, Q12 */
+static PLAT_COLD uint32_t pl_engine(pl_inst_t in)       /* (its engine only: a built-in's slot not unpacked) */
 {
+    uint8_t sb[REC_SLOT_BUF];
+    if (PL_RARE(PL_IS_KSAMP(in)))
+        return pl_ksamp_at ? EN_SAMP : EN_NONE;
+    const rec_cart_t *c = pl_cart(in.cart);
+    return c && rec_slot_is(c, in.slot, sb) ? pl_kind_engine(c->kind) : EN_NONE;
+}
+
+static int32_t pl_level_q12(pl_inst_t in)    /* its LEVEL as a gain, Q12 (a built-in's slot not unpacked) */
+{
+    uint8_t sb[REC_SLOT_BUF];
+    int8_t lv;
     if (PL_RARE(PL_IS_KSAMP(in))) {
         const uint8_t *k = pl_ksamp_at;
         return k ? (int32_t)(LEVEL_Q16[(int32_t)rec_level(REC_SAMPLER, k) + 128] >> 4) : 4096;
     }
     const rec_cart_t *c = pl_cart(in.cart);
-    const uint8_t *s = c ? rec_slot(c, in.slot) : 0;
-    return s ? (int32_t)(LEVEL_Q16[(int32_t)rec_level(c->kind, s) + 128] >> 4) : 4096;
+    return c && rec_slot_level(c, in.slot, sb, &lv) ? (int32_t)(LEVEL_Q16[(int32_t)lv + 128] >> 4) : 4096;
 }
 
 /* a sample instrument as the sampler plays it: its sample found by number (rec_sample: the record in place, its entry
@@ -918,9 +932,10 @@ static int32_t pl_level_q12(pl_inst_t in)    /* its LEVEL as a gain, Q12 */
 static int pl_sample_of(pl_inst_t in, samp_t *s, uint8_t *volume)
 {
     const uint8_t *slot;
+    uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
     rec_sinst_t si;
     rec_sample_t sa;
-    if (pl_engine(in, &slot) != EN_SAMP)  /* (THE SAMPLES list's on the keys too) */
+    if (pl_engine_at(in, &slot, sb) != EN_SAMP)  /* (THE SAMPLES list's on the keys too) */
         return 0;
     rec_sampler_inst(slot, &si);
     if (volume)
@@ -994,7 +1009,8 @@ static PLAT_COLD int16_t pl_tune_cmd(uint32_t val, int32_t inst) { return (int16
 static PLAT_COLD int32_t pl_tune_inst(const pl_voice_t *v)
 {
     const uint8_t *slot;
-    return pl_engine(v->inst, &slot) == EN_SAMP && slot ? rec_sampler_tune(slot) : 0;
+    uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
+    return pl_engine_at(v->inst, &slot, sb) == EN_SAMP && slot ? rec_sampler_tune(slot) : 0;
 }
 /* a sampler's parameter on an instrument's copy (END, LOOP, the loop's points, the envelope; TUNE and START are the
  * note's), as a sounding voice's copy takes it */
@@ -1751,10 +1767,11 @@ static PLAT_COLD pl_voice_t *pl_take(pl_voice_t *v, uint32_t most)
     pl_tap_voice(v);
     if (v->place == PL_NO_ENG) {         /* (its start waited for a fade: the new note waits instead) */
         const uint8_t *slot;
+        uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
         c = pl_wait_eng(v);
         pl_e[c].wait = PL_NO_VOICE;
         v->gh = GH_NO;
-        keep = keep && pl_engine(v->inst, &slot) == v->engine && pl_gh_born(v, slot, 0, 1);
+        keep = keep && pl_engine_at(v->inst, &slot, sb) == v->engine && pl_gh_born(v, slot, 0, 1);
     } else {
         c = v->place;
         if (keep)
@@ -2053,7 +2070,8 @@ static PLAT_COLD int pl_eng_start(pl_voice_t *v, const uint8_t *slot, int32_t of
 static PLAT_COLD int pl_start_from(pl_voice_t *v, uint32_t c)
 {
     const uint8_t *slot;
-    if (pl_engine(v->inst, &slot) != v->engine) {
+    uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
+    if (pl_engine_at(v->inst, &slot, sb) != v->engine) {
         pl_v_free(v);
         return 0;
     }
@@ -2078,7 +2096,8 @@ static PLAT_COLD int pl_voice_on(pl_voice_t *v, uint32_t use, uint32_t who, pl_i
                        uint32_t np, int32_t offset)
 {
     const uint8_t *slot;
-    uint32_t e = pl_engine(in, &slot), i, c = pl_al_c, born = pl_al_born, vel = pl_vel_at ? pl_vel_at - 1u : vol;
+    uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
+    uint32_t e = pl_engine_at(in, &slot, sb), i, c = pl_al_c, born = pl_al_born, vel = pl_vel_at ? pl_vel_at - 1u : vol;
     int32_t trim;
     pl_vel_at = 0;
     pl_al_c = PL_NO_ENG;
@@ -2185,9 +2204,9 @@ static PLAT_COLD int pl_gh_ready(pl_voice_t *g)
     samp_t s;
     const pl_ctx_t *x = PL_MCTX(g->who >> 4);
     PL_GF(pl_gf_go = GO_CUT);
-    if (pl_engine(g->inst, 0) != g->engine ||
+    if (pl_engine(g->inst) != g->engine ||
         (g->engine == EN_JUNO && !g->held && pl_ticks_in(g->t_off, pl_blk) >= juno_release_ticks(g->p.jp))) {
-        PL_GF(pl_gf_go = pl_engine(g->inst, 0) != g->engine ? GO_INST : GO_JREL);   /* (the figures' why) */
+        PL_GF(pl_gf_go = pl_engine(g->inst) != g->engine ? GO_INST : GO_JREL);   /* (the figures' why) */
         goto gone;
     }
     if (g->engine == EN_SAMP) {
@@ -2404,8 +2423,9 @@ static PLAT_COLD int pl_forward(pl_voice_t *g, uint32_t c, int32_t *bud)
     int32_t s, s0;
     if (fresh) {                         /* (a fresh engine, kind 255: its note's start) */
         const uint8_t *slot;
+        uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
         *bud -= PL_COST[e][0];
-        pl_engine(g->inst, &slot);
+        pl_engine_at(g->inst, &slot, sb);
         pl_bind(g, c);
         PL_GF_T(ts);
         done = pl_eng_start(g, slot, 0, 1);
@@ -2683,7 +2703,7 @@ static uint32_t pl_row_of(uint8_t num, uint32_t row, rec_cell_t *cells)
 static uint32_t pl_fusion_row(pl_inst_t f, uint32_t note, rec_cell_t *cells)
 {
     const rec_cart_t *c = pl_cart(f.cart);
-    const uint8_t *slot = c && c->kind == REC_FUSION ? rec_slot(c, f.slot) : 0;
+    const uint8_t *slot = c && c->kind == REC_FUSION ? rec_slot(c, f.slot, 0) : 0;   /* (a FUSION's: never packed) */
     uint32_t n;
     if (!slot || note < 12u || note > 127u)
         return 0;
@@ -2717,7 +2737,7 @@ static PLAT_COLD pl_voice_t *pl_layer_on(uint32_t use, uint32_t who, pl_inst_t f
         return 0;
     in.cart = c->cart;
     in.slot = c->slot;
-    e = pl_engine(in, 0);
+    e = pl_engine(in);
     if (e == EN_NONE || e == EN_FUS)
         return 0;
     for (k = 0; k < c->n; k++)
@@ -3065,7 +3085,7 @@ static PLAT_COLD void pl_key_off(uint8_t note)   /* (the keys' note on and off, 
 static PLAT_COLD void pl_key_on(uint8_t note, pl_inst_t in, uint8_t vel)
 {
     pl_alloc_k = -1;                     /* (the keys ask) */
-    uint32_t i, e = pl_engine(in, 0);
+    uint32_t i, e = pl_engine(in);
     pl_keys_add(note);
     if (e != EN_NONE)
         pl_kfire = 1;                    /* (FILTER's envelope, SOURCE KEYS) */
@@ -3205,7 +3225,7 @@ static uint8_t pl_arp_next(void)         /* the next note in the pattern */
 static PLAT_COLD void pl_arp_sound(uint8_t note)   /* a note of the arpeggio, the last key's instrument */
 {
     pl_inst_t in = pl_arp.inst;
-    uint32_t e = pl_engine(in, 0);
+    uint32_t e = pl_engine(in);
     pl_alloc_k = -1;                     /* (the keys ask) */
     if (e != EN_NONE)
         pl_kfire = 1;                    /* (FILTER's envelope, SOURCE KEYS) */
@@ -3398,7 +3418,7 @@ static __attribute__((noinline)) PLAT_COLD int pl_leg_ok(int chan, const rec_cel
     if (pl_chasing || !(c->has & RC_NOTE) || c->note == REC_NOTE_OFF || !ch->has_ins ||
         ((c->has & RC_INS) && (c->cart != ch->ins.cart || c->slot != ch->ins.slot)))
         return 0;
-    e = pl_engine(ch->ins, 0);
+    e = pl_engine(ch->ins);
     if (e != EN_DX7 && e != EN_JUNO && e != EN_SAMP && e != EN_CHIP)
         return 0;
     for (i = 0; i < PL_NV; i++) {
@@ -3425,11 +3445,13 @@ static inline __attribute__((always_inline)) void pl_cell_note(int chan, rec_cel
     if ((c->has & RC_INS) && !pl_chasing) {   /* (a chase: the channels' notes are not taken) */
         pl_inst_t in;
         const uint8_t *slot;
+        uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
         uint32_t vol = 64;
         in.cart = c->cart;
         in.slot = c->slot;
         n->instrument = 1;
-        if (pl_engine(in, &slot) == EN_SAMP) {   /* (a sampler's: its instrument's VOLUME, as pl_sample_of gives it) */
+        if (pl_engine(in) == EN_SAMP && pl_engine_at(in, &slot, sb) == EN_SAMP) {   /* (a sampler's: its instrument's
+                                          * VOLUME, as pl_sample_of gives it; a built-in's slot never unpacked here) */
             vol = rec_sampler_volume(slot);
             vol = vol > 64u ? 64u : vol;
         }
@@ -3798,8 +3820,9 @@ static void pl_tb_note(uint32_t t, uint32_t note)
             tb_slide_to(&PL_E(v)->u.tb, (int)note, ch->row_acc);
         } else {
             const uint8_t *slot;
+            uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
             uint8_t k[TB_NK];
-            pl_engine(ch->ins, &slot);
+            pl_engine_at(ch->ins, &slot, sb);
             rec_tb_knobs(slot, k);
             for (i = 0; i < pl_np(ch); i++)
                 if (ch->pc[i] >= 0x40u && ch->pc[i] < 0x40u + TB_NK)
@@ -3836,7 +3859,7 @@ static inline __attribute__((always_inline)) void pl_trigger(uint32_t t, const s
     pl_sf_off((int)(t + pl_tbase), 0);   /* (its FUSION note before: its ticks stop) */
     if (!ch->has_ins)
         return;
-    e = pl_engine(ch->ins, 0);
+    e = pl_engine(ch->ins);
     if (e != EN_NONE && t < 16u)
         fx_clk.fire |= 2u << t;          /* (FILTER's envelope, SOURCE this track: this replay's clock) */
     if (player_note_hook && !PL_SIDE && t < 16u && !(pl_mute >> t & 1u))   /* MIDI OUT (ALL): the song's (the
@@ -3974,7 +3997,7 @@ static PLAT_COLD int pl_gh_pars(pl_voice_t *g)
             PL_GF(pl_gf_go = GO_FUS_OLD);   /* (the figures' why, as each one goes) */
             return 0;
         }
-        if (!ch->has_ins || pl_engine(ch->ins, 0) != EN_FUS) {
+        if (!ch->has_ins || pl_engine(ch->ins) != EN_FUS) {
             PL_GF(if (!g->held) pl_gf_go = GO_FUS_CELL);
             return g->held;
         }
@@ -4203,7 +4226,7 @@ static PLAT_COLD void pl_tap_note(uint32_t i, uint32_t note, uint32_t vol, uint3
         on = pl_sf[k].on && pl_sf[k].lane == i;
     if (!on)
         return;
-    if (glide && pl_engine(in, 0) == EN_TB) {    /* (a TB-303 slides: SLD on the note before) */
+    if (glide && pl_engine(in) == EN_TB) {    /* (a TB-303 slides: SLD on the note before) */
         glide = 0;
         fl |= PTF_SLID;
     }
@@ -4399,11 +4422,14 @@ static PLAT_COLD void pl_ln_note(uint32_t i, uint32_t note, uint32_t vol, uint32
     uint32_t who = pl_ln_who(i), t = who & 15u, e, k, n, lc = pl_ln_lc(i);
     pl_chan_t *ch = &c->ch[t];
     pl_inst_t in = *pl_ln_in(i);
-    const uint8_t *slot;
+    const uint8_t *slot = 0;
+    uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here: a TB-303's, its knobs) */
     int32_t dyn;
     pl_voice_t *v;
-    if (note < 12u || note > 127u || (e = pl_engine(in, &slot)) == EN_NONE)
+    if (note < 12u || note > 127u || (e = pl_engine(in)) == EN_NONE)
         return;
+    if (e == EN_SAMP || e == EN_TB)      /* (the slot's bytes: only those two read them here) */
+        pl_engine_at(in, &slot, sb);
     k = vol <= 127u ? (vol * 64u + 63u) / 127u : e == EN_SAMP ? rec_sampler_volume(slot) : 64u;   /* (as the replay
                                           * takes a cell's volume, or an instrument's own) */
     ch->vol = (int32_t)(k > 64u ? 64u : k);   /* (the track's volume: its last note's, as a song track's; a FUSION
@@ -4505,7 +4531,7 @@ static PLAT_COLD void pl_hear(uint32_t note, pl_inst_t in, uint32_t vol, uint32_
         pl_key_off(keyed);
         keyed = 0;
     }
-    if (note < 12u || note > 127u || pl_engine(in, 0) == EN_NONE)
+    if (note < 12u || note > 127u || pl_engine(in) == EN_NONE)
         return;
     if (PL_DJ_ON) {
         pl_key_on((uint8_t)note, in, (uint8_t)vol);
@@ -4520,14 +4546,14 @@ static PLAT_COLD void pl_hear(uint32_t note, pl_inst_t in, uint32_t vol, uint32_
     g = run ? (uint32_t)c->gvol : c->sd_ok ? c->sd.gvol : 64u;
     dyn = (int32_t)(((vol > 127u ? 127u : vol) * 64u + 63u) / 127u * g);   /* (as a lane's note: its volume x the global) */
     pl_alloc_k = 1;
-    if (pl_engine(in, 0) == EN_FUS) {    /* (its layers, each a voice of the track) */
+    if (pl_engine(in) == EN_FUS) {    /* (its layers, each a voice of the track) */
         rec_cell_t *cells = pl_fcells;
         n = pl_fusion_row(in, note, cells);
         for (k = 0; k < n; k++)
             if ((v = pl_layer_on(PV_SONG, who + PL_LC_WHO, in, &cells[k], (uint32_t)ch->pan, 0)) != 0)
                 heard |= pl_hear_v(v, dyn);
     } else {
-        v = pl_alloc((int)(who + PL_LC_WHO), pl_engine(in, 0));   /* (the stage's column: no mute) */
+        v = pl_alloc((int)(who + PL_LC_WHO), pl_engine(in));   /* (the stage's column: no mute) */
         pl_vel_at = (uint8_t)(1u + (vol > 127u ? 127u : vol));
         if (pl_voice_on(v, PV_SONG, who, in, (int)note, 127, (uint32_t)ch->pan, 0, 4096, 0, 0, 0, 0))
             heard = pl_hear_v(v, dyn);
@@ -10058,9 +10084,10 @@ static void (*pm_unlock)(uint32_t);
 static PLAT_COLD int pm_start(pm_part_t *p, pl_inst_t in, int note, uint32_t vol, int level)
 {
     const uint8_t *slot;
+    uint8_t sb[REC_SLOT_BUF];          /* (a built-in's slot unpacked here) */
     pl_voice_t *v = &p->n->v;
     pl_eng_t *eng = &p->n->eng;
-    uint32_t e = pl_engine(in, &slot);
+    uint32_t e = pl_engine_at(in, &slot, sb);
     int32_t trim = level ? pl_level_q12(in) : 4096, l = (int32_t)(4096u * vol / 127u);
     memset(p->n, 0, sizeof *p->n);
     v->place = PL_NO_ENG;                /* (outside the pool: linked to none of its engines, as its engine to none of
@@ -10232,7 +10259,7 @@ PLAT_COLD int player_measure(pl_inst_t in, void *mem, uint32_t size, uint32_t (*
     for (k = 0; k < nv; k++)
         p[k].n = &ns[k];
     f = pm_lock();
-    e = pl_engine(in, 0);
+    e = pl_engine(in);
     if (e != EN_FUS) {
         samp_t s;
         int note = e == EN_TB ? 36 : 60;
@@ -10262,7 +10289,7 @@ PLAT_COLD int player_measure(pl_inst_t in, void *mem, uint32_t size, uint32_t (*
                     continue;
                 li.cart = c->cart;
                 li.slot = c->slot;
-                k = pl_engine(li, 0);
+                k = pl_engine(li);
                 if (k == EN_NONE || k == EN_FUS)
                     continue;
                 n += (uint32_t)pm_start(&p[n], li, c->note, c->has & RC_VOL ? c->vol : 127u, 1);

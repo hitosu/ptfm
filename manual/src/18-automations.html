@@ -2,9 +2,9 @@
      Copyright (C) 2026 Vasily Kazantsev -->
 <section class="chapter" id="automations" data-kind="screen">
 <h2>AUTOMATIONS</h2>
-<p class="lead">AUTOMATIONS records what you do on the FM-1, every key, button and knob at the times you worked them,
-and plays it back: a performance of mutes, knob sweeps or notes played into LOOPS, or a piece of work on the screens,
-done again by the FM-1 itself. Press <span class="combo"><kbd>HOME</kbd> + <kbd class="b">OP6</kbd></span> to open it.
+<p class="lead">AUTOMATIONS records what you do on the FM-1 and plays it back: a performance of mutes, knob sweeps or
+notes played into LOOPS, or a piece of work on the screens, done again by the FM-1 itself. It records either the
+changes you make (ACTIONS) or every key, button and knob at the times you worked them (CONTROLS). Press <span class="combo"><kbd>HOME</kbd> + <kbd class="b">OP6</kbd></span> to open it.
 It holds 16 automations, and <span class="combo"><kbd>HOME</kbd> + <kbd>ARP</kbd> + <kbd class="w">white key</kbd></span>
 plays one from any screen; with <kbd>REC</kbd> before the white key it records one there.</p>
 
@@ -20,54 +20,127 @@ white key 1 is slot 00, white key 16 slot 0F. The keys play nothing here.</li>
 </ul>
 </section>
 
+<section class="topic" id="automations-mode">
+<h3>Record mode: ACTIONS or CONTROLS</h3>
+<p><kbd>SEL</kbd>, RECORD MODE switches between the two ways of recording. The menu's line shows the mode in use
+(RECORD MODE: CONTROLS), and the FM-1 names the new one (RECORD: ACTIONS). The mode applies to every slot recorded
+from then on, HOME's combination included; a slot keeps the mode it was recorded in. Each time the FM-1 is switched
+on, the mode is CONTROLS.</p>
+<ul>
+<li><b>CONTROLS</b> records the keys, buttons and knobs themselves, on every screen, and plays them back as if pressed
+by hand, on the screen they were recorded on. Use it for what ACTIONS does not record: DJ, SETTINGS, a walk through
+the menus.</li>
+<li><b>ACTIONS</b> records what your controls changed, not the controls: a track muted, a knob set to a value, a note
+played, a cell written. Going to another screen, scrolling, opening menus and the views are left out. It plays back
+on any screen while your hands stay free: you can play the keys, turn knobs and change screens beside it. So a
+LOOPS performance plays on while VISUAL is shown, and a melody plays on whatever instrument you have picked.</li>
+</ul>
+</section>
+
 <section class="topic" id="automations-record">
 <h3>Recording</h3>
 <ul>
 <li>Press <kbd>REC</kbd>: AUTOMATIONS closes and you are back on the screen you came from. That screen is the
-automation's. A slot that already holds one asks first: REPLACE or KEEP.</li>
+automation's in CONTROLS. In ACTIONS the slot is labelled with the screen you were on at its first change, so you know
+where to start it. A slot that already holds one asks first: REPLACE or KEEP.</li>
 <li><b>From any screen,</b> <span class="combo"><kbd>HOME</kbd> + <kbd>ARP</kbd> + <kbd>REC</kbd> + <kbd class="w">white key</kbd></span>
 records without opening AUTOMATIONS: with HOME's combination open (HOME tapped, or held), ARP switches its white keys
 to the automations, REC switches them from playing to recording (REC lights), and a white key records into its slot,
 white key 1 slot 00 to white key 16 slot 0F, on the screen you are on. Nothing needs holding, and none of these keys is
 recorded. A slot that already holds one asks first, as above; while an automation records or plays, none starts
 (ONE AUTOMATION AT A TIME).</li>
-<li>The recording starts at your first press, key or turn, with no silence before it. Meanwhile the header shows the
-slot in red, <b>AUTO 03</b>, after a red dot.</li>
-<li>Everything you do is recorded: keys, buttons and knob turns, HOME's combinations and every hold by its timing, and
-MIDI's learned controls as the controls they stand for. The <kbd>MASTER</kbd> knob is never recorded.</li>
+<li>In CONTROLS the recording starts at your first press, key or turn; in ACTIONS at the first change it records, so
+going to another screen or opening menus first adds no time. Either way there is no silence before it. From
+the moment you start it the header shows the slot in red, <b>AUTO 03</b>, after a red dot. Ended before anything was
+recorded: NOTHING RECORDED, and the slot is as it was.</li>
+<li>In CONTROLS everything you do is recorded: keys, buttons and knob turns, HOME's combinations and every hold by its
+timing, and MIDI's learned controls as the controls they stand for. What ACTIONS records is
+<a href="#automations-actions">below</a>. The <kbd>MASTER</kbd> knob is never recorded.</li>
 <li>Press <span class="combo"><kbd>HOME</kbd> + <kbd class="b">OP6</kbd></span> to end it, HOME held or tapped first:
 AUTOMATIONS opens again and says how long it is. Or press <span class="combo"><kbd>HOME</kbd> + <kbd>ARP</kbd> +
 <kbd>REC</kbd></span> to end it where you are: you stay on your screen, and the FM-1 says how long it is
 (AUTOMATION 03 RECORDED: 0:42). The keys that end it are not recorded, and whatever you still hold is let go in the
-automation at that moment.</li>
+automation at that moment. In ACTIONS, a note or a CUT you were already holding when the recording started is left
+out, its let-go too.</li>
 <li>A recording is a change like any other: <kbd>SAVE</kbd> keeps it, AUTOMATIONS' REVERT drops it, and REVERT ALL
-ends it and drops it with your other changes. A minute of busy playing takes about 1 KB of the memory for edits; when
+ends it and drops it with your other changes. A minute of busy playing recorded as controls takes about 1 KB of the memory for edits; when
 that memory is full the recording stops there (MEMORY FOR EDITS IS FULL), keeping what it has.</li>
+</ul>
+</section>
+
+<section class="topic" id="automations-actions">
+<h3>What ACTIONS records</h3>
+<ul>
+<li><b>On every screen:</b> PLAY, the pause and the way back to the start of what plays (a song, the EDITOR's
+pattern, LOOPS); REC's CUT; the tracks' mutes and solo from HOME's combination; the notes you play with the current
+instrument, on the keys or over MIDI, with their pressure and MIDI's pitch bend.</li>
+<li><b>FX:</b> the effects' knobs, ON and OFF, RESET, each place MOVE puts an effect, GLOBAL or SENDS, the MIXER, the
+KEYS column (its level, THROUGH FX or DRY), GATE's steps, the keys' TEMPO and SWING, the punch-ins and BYPASS.</li>
+<li><b>LOOPS:</b> the loop selected, the mutes and solos, the loops' edits (SHIFT, CUT HERE, REMOVE CUT, QUANTIZE,
+APPLY INSTRUMENT, TAKE ITS INSTRUMENT, MOVE, DELETE LOOP, DOUBLE, CLEAR LOOPS), the properties, the stage (on or off,
+OVERDUB or OVERWRITE, its keys, CONTROL mode, the eraser, CLEAR STAGE, a loop made of it, a loop put back on it), the
+pattern recorder's pattern put on the stage, the keys with the stage off, arming and the count-in, the sets, and the
+loops saved to a pattern or loaded from one.</li>
+<li><b>The EDITOR:</b> every cell written (by a key, a knob, the note editor, a note off or a clear), the cursor's
+moves, REC on and off, the pipette, the blocks, rows put in or taken out, the pattern opened, loaded, stored or
+emptied, its TRACKS, ROWS and EDIT STEP, and PLAY of the pattern. All of it is relative to the cursor: played back, it
+writes where your cursor is.</li>
+<li><b>INSTRUMENTS:</b> the sounds changed in edit mode, a sampler's sample, names, slots copied, pasted, emptied,
+moved, swapped or deleted, cartridges made, copied, moved or deleted, FAVORITES, a new FUSION instrument and its
+pattern, a slot's AUTO LEVEL.</li>
+<li><b>SONGS and PLAYBACK:</b> songs made, copied, moved, deleted and renamed, their properties, their order, the play
+mode, UNLOAD; PLAYBACK's steps, jumps, speed and volume.</li>
+</ul>
+<p>Not recorded in ACTIONS:</p>
+<ul>
+<li>picking an instrument with <kbd>PRESETS</kbd> or on INSTRUMENTS: the notes play the instrument that is current when
+the automation plays;</li>
+<li>DJ's own controls, SETTINGS, and the ARP's switch and settings;</li>
+<li>SAVE, REVERT and BACK TO BUILT-IN (the recording goes on);</li>
+<li>the EDITOR's takes and its RECORD PATTERN, LOOPS' RECORD LIVE, AUTO LEVEL ALL, and a stage key's pressure as the
+volume it writes;</li>
+<li>a note editor already open when the recording starts: open it after;</li>
+<li>GATE's COPY BUILT-IN and FX's MOVE as such: what they change is recorded (the steps, each place).</li>
 </ul>
 </section>
 
 <section class="topic" id="automations-play">
 <h3>Playing</h3>
 <ul>
-<li>Press <kbd>PLAY</kbd>: as you let it go, the FM-1 goes to the automation's screen and plays it back there, every
-press and turn at its time, as if made by hand: a fast knob turn takes the same bigger steps it took when you
-recorded it. The header shows the slot in green, <b>AUTO 03</b>, after a green play
+<li>Press <kbd>PLAY</kbd>: as you let it go, the automation plays. A CONTROLS one goes to its own screen and plays
+there, every press and turn at its time, as if made by hand: a fast knob turn takes the same bigger steps it took when
+you recorded it. An ACTIONS one plays where you are: AUTOMATIONS closes back to the screen you came from, and its
+changes are made there at their times. The header shows the slot in green, <b>AUTO 03</b>, after a green play
 arrow.</li>
 <li><b>From any screen,</b> <span class="combo"><kbd>HOME</kbd> + <kbd>ARP</kbd> + <kbd class="w">white key</kbd></span>
 plays one without opening AUTOMATIONS: with HOME's combination open (HOME tapped, or held), ARP switches its white keys
-from the tracks' mutes to the automations, and a white key plays its slot as PLAY does, on the automation's own screen:
-white key 1 slot 00, white key 16 slot 0F. Nothing needs holding. ARP lights while the white keys are the automations,
+from the tracks' mutes to the automations, and a white key plays its slot as PLAY does (CONTROLS on its own screen,
+ACTIONS where you are): white key 1 slot 00, white key 16 slot 0F. Nothing needs holding. ARP lights while the white keys are the automations,
 each one dim where its slot holds one, dark where it is empty; ARP again takes them back to the mutes.</li>
 <li>A white key whose slot is empty says so (AUTOMATION 03 IS EMPTY), and the combination stays open for another key.
-An automation cannot start another: while one records or plays, the combination starts none (ONE AUTOMATION AT A
-TIME).</li>
+While an automation records, the combination starts none (ONE AUTOMATION AT A TIME). While an ACTIONS automation
+plays, its own white key stops it, another slot's stops it and plays that one, and with REC the combination records
+none (ONE AUTOMATION AT A TIME), nor does REC on AUTOMATIONS. CLEAR, COMPACT or REVERT of what it plays stops it
+first.</li>
 <li>Nothing else is set first: the automation plays on whatever the FM-1 is doing. Have the right song, instrument or
-loops ready, as you had them when you recorded it.</li>
-<li>Any key, button or knob of yours stops it (AUTOMATION STOPPED), and that press does nothing else. The
-<kbd>MASTER</kbd> knob stays yours throughout.</li>
-<li>It plays once. At its end, what it holds is let go (AUTOMATION 03 PLAYED).</li>
-<li>A SAVE in the automation saves, as yours does. While the save's progress shows, the FM-1 takes no input, so the
-playback waits: its time stands still, and it goes on from there once the save is over, with no step lost.</li>
+loops ready, as you had them when you recorded it; for an ACTIONS automation of the EDITOR, put the cursor where it
+should write.</li>
+<li><b>CONTROLS:</b> any key, button or knob of yours stops it (AUTOMATION STOPPED), and that press does nothing
+else.</li>
+<li><b>ACTIONS:</b> your controls work beside it: play the keys, turn knobs, change screens. When you and the
+automation change the same thing, the later change stands. Its notes go out over MIDI as your keys' do. To stop it,
+press <kbd>PLAY</kbd> on its slot in AUTOMATIONS, or its white key in HOME's combination (AUTOMATION STOPPED).</li>
+<li><b>ACTIONS:</b> a change that is already there (a track already muted) is passed over. A change that cannot be
+made stops the automation: the EDITOR's changes with the EDITOR not open, a loop, track or effect that is not there,
+arming off LOOPS, the memory for edits full (AUTOMATION 03 CAN'T GO ON). What it changed until then stays, as
+unsaved changes. An end of something you hold yourself (your CUT, a note you play) is passed over too: it stays
+yours.</li>
+<li>The <kbd>MASTER</kbd> knob stays yours throughout.</li>
+<li>It plays once. At its end what it holds is let go (AUTOMATION 03 PLAYED), and so when it stops. For an ACTIONS
+automation that is its notes, a CUT, the pitch bend, a punch-in it holds (one held on with ARP plays on, as by hand),
+BYPASS and CONTROL mode; an edit mode it opened closes, keeping its changes.</li>
+<li>A SAVE in a CONTROLS automation saves, as yours does. While a save's progress shows, the FM-1 takes no input, so
+the playback waits: its time stands still, and it goes on from there once the save is over, with no step lost.</li>
 <li>REVERT ALL stops it, and a page writing to the FM-1 (an upload, the EDITOR page's WRITE) stops a playback or ends
 a recording (AUTOMATION STOPPED).</li>
 </ul>
@@ -97,6 +170,8 @@ within that time still makes a combination with the next press, so a shorter pau
 An automation whose steps wait for the music (a LOAD on DJ waiting for the bar line, notes on LOOPS waiting for
 QUANTIZE's line) wants a longer limit, so the music gets there first. Compacting again with a shorter limit goes
 further.</li>
+<li>COMPACT shortens CONTROLS automations only: on an ACTIONS slot it says NOTHING TO COMPACT, and the slot is as it
+was.</li>
 <li>Compacting is a change like a recording: <kbd>SAVE</kbd> keeps it, AUTOMATIONS' REVERT drops it. With no room for it
 in the memory for edits: MEMORY FOR EDITS IS FULL, and the slot is as it was.</li>
 </ul>
@@ -105,7 +180,8 @@ in the memory for edits: MEMORY FOR EDITS IS FULL, and the slot is as it was.</l
 <section class="topic" id="automations-menu">
 <h3>The menu</h3>
 <p><kbd>SEL</kbd> opens the menu: RECORD, PLAY, COMPACT (<a href="#automations-compact">above</a>), CLEAR (it asks
-first) and, while there are changes not saved, REVERT, which brings back the automations as last saved.</p>
+first), while there are changes not saved REVERT, which brings back the automations as last saved, and RECORD MODE
+(<a href="#automations-mode">above</a>), which shows the mode in use and switches it.</p>
 <figure data-shot="automations-menu"><figcaption>AUTOMATIONS' menu.</figcaption></figure>
 </section>
 
@@ -125,7 +201,7 @@ screen: plays that key's slot (white key 1 slot 00 to white key 16 slot 0F), on 
 <tr><td><span class="combo"><kbd>HOME</kbd> + <kbd>ARP</kbd> + <kbd>REC</kbd> + <kbd class="w">white key</kbd></span></td><td>On
 any screen: records into that key's slot, there; while recording, <span class="combo"><kbd>HOME</kbd> + <kbd>ARP</kbd> +
 <kbd>REC</kbd></span> ends it where you are.</td></tr>
-<tr><td><kbd>SEL</kbd></td><td>The menu: RECORD, PLAY, COMPACT, CLEAR, REVERT.</td></tr>
+<tr><td><kbd>SEL</kbd></td><td>The menu: RECORD, PLAY, COMPACT, CLEAR, REVERT, RECORD MODE.</td></tr>
 <tr><td><kbd>SAVE</kbd></td><td>Keeps the automations, as every change.</td></tr>
 </tbody>
 </table>

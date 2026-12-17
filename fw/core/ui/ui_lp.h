@@ -53,6 +53,9 @@ enum { LPN_1_32, LPN_1_16T, LPN_1_16, LPN_1_8T, LPN_1_8, LPN_1_4, LPN_1_2, LPN_B
  * (LPN_*), the keys setting the selected row's note (SEL tapped) */
 typedef struct { uint16_t on[4], tie[4]; uint8_t note[4], sel, len, nlen, keys; } lp_pr_t;
 extern lp_pr_t lp_pr;
+/* STAGE_PATTERN's job (act.h): {its instrument (2 B), the rows' notes (4), each row's steps on (4 u16, low byte first),
+ * its ties (4 u16), NOTE LENGTH, LENGTH} onto the stage as REC puts the recorder's; what the recorder has set is kept */
+int lp_rec_put(const uint8_t *p);
 void lp_rec_open(void);                 /* on the selected loop (its sound), or + NEW LOOP */
 int lp_rec_on(void);                    /* open */
 uint16_t lp_rec_inst(void);             /* the instrument it plays and REC gives the stage (open only) */

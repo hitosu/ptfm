@@ -7,6 +7,7 @@
 #include "ui.h"
 #include "ui_core.h"
 #include "ui_priv.h"
+#include "act.h"
 #include "ui_data.h"
 #include "../play/player.h"
 #include "../store/store.h"
@@ -248,10 +249,8 @@ int ui_home_seq_switches(const combo_t *c) { return !c->lock || c->lock == CK_WH
 static int solos_mute(void)                         /* 1: refused (LOOPS' edit memory), the solo kept */
 {
     if (cur->solos_mute) return cur->solos_mute();
-    if (ui_cur.solo < 0) return 0;
-    ui_cur.mutes = ~(1u << ui_cur.solo) & 0xFFFFu;
-    ui_cur.solo = -1;
-    ui_mutes_changed();
+    uint8_t a[1] = {(uint8_t)act_tracks()};
+    act(A_SOLOS_TO_MUTES, a, 1);
     return 0;
 }
 int ui_solo_on(void) { return cur->soloed ? cur->soloed() : ui_cur.solo >= 0; }
@@ -401,7 +400,10 @@ static void key_on(int n)
     uint16_t ref = keys_inst();
     pl_inst_t inst = {(uint8_t)(ref >> 8), (uint8_t)ref};
     int vol = ui_key_vol(n);                            /* a MIDI note's velocity, the key's own, or KEYS VOLUME */
-    player_key_on((uint8_t)m, inst, (uint8_t)vol);
+    uint8_t a[2] = {(uint8_t)m, (uint8_t)vol};
+    if (ref == ui_cur.inst) act(A_NOTE_ON, a, 2);      /* (the current instrument: NOTE_ON; another, a screen's own, a
+                                                         * preview: not an action) */
+    else player_key_on((uint8_t)m, inst, (uint8_t)vol);
     if (!midi_key_vel(n)) {                             /* MIDI OUT: the FM-1's own keys (MIDI's never go back out) */
         midi_out_key((uint8_t)m, (uint8_t)vol, 1);
         key_out[n] = (uint8_t)(m + 1);
@@ -410,7 +412,8 @@ static void key_on(int n)
 static void key_off(int n)
 {
     int m = ui_midi(n);
-    if (m >= 12 && m <= 127) player_key_off((uint8_t)m);
+    uint8_t a[1] = {(uint8_t)m};
+    if (m >= 12 && m <= 127) act(A_NOTE_OFF, a, 1);
     if (key_out[n]) { midi_out_key((uint8_t)(key_out[n] - 1), 0, 0); key_out[n] = 0; }
 }
 uint16_t ui_last_inst = 0xFFFFu;
@@ -637,36 +640,29 @@ void ui_all_sound_off(void) { player_all_sound_off(); ui_punch_off(); ui_toast_t
 static uint8_t cut_on, cut_fx;
 static uint32_t cut_at;
 static void ui_hush(void);              /* (CUT held or a save under way: the sound off; below, with saving) */
-static void cut(int on)
+int ui_cut(int on)                     /* CUT_BEGIN / CUT_END (act.c) */
 {
+    if (cut_on == (on != 0)) return ACT_SKIP;
     cut_on = (uint8_t)(on != 0);
     cut_fx = 0;
     cut_at = ui_now();
     ui_hush();
     if (on) { ui_punch_off(); ui_toast_t(TX("SOUND CUT: LET GO OF REC")); }
-}
-static void all_off_fn(uint8_t *s64, void *arg)
-{
-    (void)arg;
-    for (int e = 0; e < FE_N; e++) fxd_set_on(s64, e, 0);
+    return ACT_OK;
 }
 static void cut_poll(void)
 {
     fxt_t tg;
-    uint8_t s[FX_SETUP_LEN];
-    int any = 0, on_fx = is(cur, "FX");
+    int on_fx = is(cur, "FX");
     if (!cut_on || cut_fx || ui_now() - cut_at < 2000u) return;
     cut_fx = 1;
     if (!on_fx) fxt_from(T(cur->name));                 /* (LOOPS', DJ's from theirs; FX keeps its own) */
     int got = fxt_get(&tg);
     if (!on_fx) fxt_from(0);
     if (!got) return;
-    fxt_setup(&tg, s);
-    for (int e = 0; e < FE_N; e++) any |= fxd_on(s, e);
-    if (any) {                                          /* (none on: nothing to change, no edit) */
-        if (fxt_edit(&tg, all_off_fn, 0, B_REC) < 0) return;   /* (refused, or the edit's own toast said why) */
-        if (tg.plays) player_fx_reload();
-    }
+    uint8_t a[2] = {(uint8_t)tg.kind, tg.num};
+    int r = act(A_CUT_EFFECTS_OFF, a, 2);              /* (none on: skipped, no edit) */
+    if (r == ACT_FULL || r == ACT_NOTMET) return;
     ui_toast_t(TX("SOUND CUT, EFFECTS OFF"));
 }
 
@@ -724,23 +720,40 @@ static int can_play(void)
 void ui_play_press(void)
 {
     player_state_t st;
+    uint8_t a[4] = {(uint8_t)act_target()};
     ui_player_state(&st);
-    if (st.playing) { player_pause(); return; }
+    if (st.playing) { act(A_PAUSE, a, 1); return; }
     if (st.what == PL_SONG && last_song_played != 0xFF) { ui_play_song(last_song_played, -1); return; }
-    if (st.what != PL_NONE && st.what != PL_SONG) { player_continue(); return; }
+    a[3] = 2;                                           /* (a resume: on from where it paused) */
+    if (st.what != PL_NONE && st.what != PL_SONG) { act(A_PLAY, a, 4); return; }
     ui_play_song(ui_cur.song, -1);
 }
-void ui_play_song(uint8_t song, int from)
+/* PLAY of a song (act.c): mode, bit 0 SONGS' play mode taking hold, bit 1 a resume (on from where it paused there) */
+int ui_song_play(int song, int pos, int row, int mode)
+{
+    ui_song_t s;
+    player_state_t st;
+    if (!ui_song((uint8_t)song, &s) || pos >= s.npos) return ACT_NOTMET;
+    ui_player_state(&st);
+    int here = st.what == PL_SONG && last_song_played == song;
+    if (here && st.playing && mode & 2) return ACT_SKIP;
+    if (mode & 1) ui_songs_mode((uint8_t)song);
+    if (mode & 2 && here && st.pos == pos && st.row == row) player_continue();
+    else player_play_song((uint8_t)song, (uint8_t)pos, (uint8_t)row);
+    last_song_played = (uint8_t)song;
+    return ACT_OK;
+}
+void ui_play_song_m(uint8_t song, int from, int mode)
 {
     ui_song_t s;
     if (!ui_song(song, &s) || !s.npos) { ui_refuse_t(B_PLAY, TX("NO SONG TO PLAY")); return; }
     player_state_t st;
     ui_player_state(&st);
-    if (from >= 0) player_play_song(song, (uint8_t)from, 0);
-    else if (last_song_played != song || st.what != PL_SONG) player_play_song(song, 0, 0);
-    else player_continue();                             /* the same song: from where it paused */
-    last_song_played = song;
+    if (from >= 0) act_play_song(song, from, 0, mode);
+    else if (last_song_played != song || st.what != PL_SONG) act_play_song(song, 0, 0, mode);
+    else act_play_song(song, st.pos, st.row, mode | 2);  /* the same song: from where it paused */
 }
+void ui_play_song(uint8_t song, int from) { ui_play_song_m(song, from, 0); }
 
 /* ------------------------------------------------------------------- saving --- */
 static uint8_t save_waiting;
@@ -1074,8 +1087,9 @@ static void button_down(int b)
         if ((b == B_PLAY || b == B_REC) && member(hc, b == B_PLAY ? CK_PLAY : CK_REC)) {
             if (hc->is_ov) close_home(hc);
             memset(h, 0, sizeof *h); h->down = 1; h->used = 1; h->t = t;
-            if (b == B_PLAY) { if (cur->to_start) cur->to_start(); else player_to_start(); }
-            else { h->cut = 1; cut(1); }
+            uint8_t a[1] = {(uint8_t)act_target()};
+            if (b == B_PLAY) { if (cur->to_start) cur->to_start(); else act(A_REWIND, a, 1); }
+            else { h->cut = 1; act(A_CUT_BEGIN, 0, 0); }
             return;
         }
         if (!hc->is_ov) {
@@ -1145,7 +1159,7 @@ static void hold_fired(int b)
 {
     btn_t *h = &btn[b];
     h->timer = 0;
-    if (b == B_PLAY && !h->custom) { player_stop(); return; }
+    if (b == B_PLAY && !h->custom) { uint8_t a[1] = {(uint8_t)act_target()}; act(A_STOP_TO_START, a, 1); return; }
     if (h->used) return;
     if (h->custom) { if (!ui_top() && cur->hold) cur->hold(b); return; }   /* (a screen's own PLAY: its hold, e.g. a panel) */
     if (!ui_top() && cur->hold && cur->hold(b)) { h->used = 1; return; }
@@ -1162,7 +1176,7 @@ static void button_up(int b)
     h->timer = 0;
     if (b == B_SEL && pc.held) pc_end();               /* (PRESETS' list opened with SEL held: gone with it) */
     if (b == B_GLO && il_fav) il_end();                 /* (the favourites' list GLO + PRESETS showed: gone with GLO) */
-    if (was.cut) cut(0);                                /* (CUT let go: heard again) */
+    if (was.cut) act(A_CUT_END, 0, 0);                                /* (CUT let go: heard again) */
     if (was.layer) { ui_layer_close(b); if (cur->layer_up) cur->layer_up(b); }
     if (was.custom) { if (cur->play_up) cur->play_up(was.used); return; }
     if (b == B_REC && was.lock == CK_BUTTON + B_ARP && cur->own_arp == UI_ARP_PATTERN) { lp_rec_with(); return; }   /* (LOOPS:
@@ -1181,10 +1195,10 @@ static void button_up(int b)
 static void solo(int t)
 {
     if (cur->solo_key) { cur->solo_key(t); return; }    /* DJ: a deck's track, within its deck */
-    ui_cur.solo = (int8_t)(ui_cur.solo == t ? -1 : t);
+    uint8_t a[2] = {(uint8_t)act_tracks(), (uint8_t)(ui_cur.solo == t ? 0xFF : t)};
+    act(A_SOLO, a, 2);
     if (ui_cur.solo < 0) ui_toast_t(TX("SOLO OFF"));
     else ui_toast(ui_txt_h(TX("TRACK # SOLO"), t));
-    ui_mutes_changed();
 }
 static void note_down(int n)
 {
@@ -1244,9 +1258,9 @@ static void note_up(int n)
         if (k.solo) solo(k.t);
         else if (cur->mute_key) cur->mute_key(k.t);    /* LOOPS: white key n mutes loop n; DJ a deck's track */
         else {
-            ui_cur.mutes ^= 1u << k.t;
+            uint8_t a[3] = {(uint8_t)act_tracks(), k.t, (uint8_t)!(ui_cur.mutes >> k.t & 1)};
+            act(A_MUTE, a, 3);
             ui_toast(ui_txt_h(ui_cur.mutes >> k.t & 1 ? TX("TRACK # MUTED") : TX("TRACK # ON"), k.t));
-            ui_mutes_changed();
         }
         break;
     case KU_PUNCH: ui_punch_up(k.t); break;
@@ -1276,13 +1290,16 @@ static void keys_press(uint32_t notes)
         if (p == was || m < 12 || m > 127 || !d) continue;
         vel = (uint32_t)ui_key_vol((int)n);
         pv = vel + ((127u - vel) * p + 63u) / 127u;
-        player_key_press((uint8_t)m, (pv * 256u + vel / 2u) / vel);
+        uint32_t g = (pv * 256u + vel / 2u) / vel;
         if (!key_pv[n]) key_pv[n] = (uint8_t)vel;
         uint32_t kp = key_pv[n];
-        if (cur->pressure && (pv >= kp + PRESS_STEP || pv + PRESS_STEP <= kp || (pv == vel && kp != vel))) {
-            key_pv[n] = (uint8_t)pv;                    /* (written there: the EDITOR's take, LOOPS' stage) */
-            cur->pressure((int)n, (int)pv);
-        }
+        if (pv >= kp + PRESS_STEP || pv + PRESS_STEP <= kp || (pv == vel && kp != vel)) {   /* (a step the screen takes
+                                                         * and a recording keeps: NOTE_PRESSURE) */
+            uint8_t a[3] = {(uint8_t)m, (uint8_t)g, (uint8_t)(g >> 8)};
+            key_pv[n] = (uint8_t)pv;
+            act(A_NOTE_PRESSURE, a, 3);
+            if (cur->pressure) cur->pressure((int)n, (int)pv);   /* (written there: the EDITOR's take, LOOPS' stage) */
+        } else player_key_press((uint8_t)m, g);
     }
 }
 int ui_keys_held(void)

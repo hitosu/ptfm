@@ -8,6 +8,7 @@
 #ifndef REC_H
 #define REC_H
 #include <stdint.h>
+#include "../store/builtin.h"
 
 /* ---- bits and names (specs/files/README.md#names-numbers-and-bits) ---- */
 uint32_t rec_bits(const uint8_t *p, uint32_t pos, int n);       /* n (<= 32) bits from bit pos, LSB first */
@@ -50,7 +51,8 @@ int rec_pattern_size(uint8_t num, uint8_t *ntrk, uint16_t *rows);   /* its heade
 #define REC_AHEAD 8
 void rec_ahead(const uint8_t *nums, int n);
 extern volatile uint8_t rec_audio_ctx;  /* set by the player while the audio context runs (the host tests' checks of
-                                         * the patterns found ahead count by it) */
+                                         * the patterns found ahead count by it; a packed built-in slot read there is
+                                         * unpacked into buffers of its own, never the main loop's) */
 
 enum { RC_NOTE = 1, RC_VOL = 2, RC_INS = 4, RC_CMD = 8 };
 typedef struct {
@@ -151,15 +153,24 @@ typedef struct {
     const uint8_t *base;        /* the flash's record under the pieces (NULL: none, a new one) */
     uint32_t base_len;
     uint8_t base_n;             /* the slots the flash's holds */
-} rec_cart_t;
-int rec_cart(uint8_t num, rec_cart_t *c);                       /* 0 read, -1 none or bad */
+    uint8_t bi;                 /* base a packed built-in's: its place in builtin_recs + 1 (its slots unpacked as
+                                 * read), else 0 (a byte: the struct's padding, no RAM more a cached cartridge) */
+} rec_cart_t;int rec_cart(uint8_t num, rec_cart_t *c);                       /* 0 read, -1 none or bad */
 uint8_t rec_cart_ver(uint8_t kind);                             /* the version read and written: a sampler's
                                                                  * REC_SAMPLER_VER, any other cartridge's 1 */
 /* the number in use by a cartridge: one rec_cart reads, or one it does not (an old sampler: never touched, its number
  * taken: no NEW, CLONE or MOVE lands there, specs/files/instruments.md#the-old-form); 1 so */
 int rec_cart_taken(uint8_t num);
-const uint8_t *rec_slot(const rec_cart_t *c, uint8_t slot);     /* its bytes; NULL past those stored or empty (and
-                                                                 * always in a FAVORITES cartridge: no instrument) */
+#define REC_SLOT_BUF BI_SLOT_MAX
+const uint8_t *rec_slot(const rec_cart_t *c, uint8_t slot, uint8_t *buf);  /* its bytes; NULL past those stored or
+                                                                 * empty (and always in a FAVORITES cartridge: no
+                                                                 * instrument). buf: REC_SLOT_BUF bytes where a built-in
+                                                                 * cartridge's slot is unpacked (the bytes then lie
+                                                                 * there); 0 for a FUSION, sampler or FAVORITES one */
+/* as rec_slot answers (nonzero: its bytes are there), a built-in's slot not unpacked whole: the sound's looks at an
+ * instrument (its engine, its LEVEL) at every note. buf as rec_slot's, never 0; rec_slot_level gives its LEVEL too */
+int rec_slot_is(const rec_cart_t *c, uint8_t slot, uint8_t *buf);
+int rec_slot_level(const rec_cart_t *c, uint8_t slot, uint8_t *buf, int8_t *level);
 /* a FAVORITES cartridge's slot (specs/files/instruments.md#favorites): its 3 bytes, the source's cartridge and slot;
  * NULL empty, past those stored, or not a FAVORITES cartridge */
 const uint8_t *rec_fav(const rec_cart_t *c, uint8_t slot);

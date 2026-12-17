@@ -10,6 +10,7 @@
 #include <string.h>
 #include "ui_core.h"
 #include "ui_priv.h"
+#include "act.h"
 #include "ui_grid.h"
 #include "ui_data.h"
 #include "ui_cmds.h"
@@ -124,17 +125,42 @@ static int recording(void) { return ed.take; }
 
 /* ------------------------------------------------------------------------------- writing --- */
 static void stop_recording(void);
-static int put(int r, int t, const rec_cell_t *c)
+static int put_raw(int r, int t, const rec_cell_t *c)
 {
     if (r < 0 || r >= rows() || t < 0 || t >= tracks()) return 0;
     if (ed_put_cell(pat(), r, t, c && !empty(c) ? c : 0)) { stop_recording(); return 0; }   /* (a take ends there) */
     if (ed.note_ed) ed.nf_changed = 1;
     return 1;
 }
+/* a cell as CELL_SET carries it (14 B: what it has, note, instrument, volume, its commands; what it lacks 0) */
+static void cell_pack(const rec_cell_t *c, uint8_t *o)
+{
+    memset(o, 0, 14);
+    if (!c || empty(c)) return;
+    o[0] = c->has;
+    if (c->has & RC_NOTE) o[1] = c->note;
+    if (c->has & RC_INS) { o[2] = c->cart; o[3] = c->slot; }
+    if (c->has & RC_VOL) o[4] = c->vol;
+    if (c->has & RC_CMD) { o[5] = c->n; memcpy(o + 6, c->cmd, 2u * c->n); }
+}
+/* a cell written by hand: CELL_SET, its place from the cursor's (a take's cells are written as it goes) */
+static int put(int r, int t, const rec_cell_t *c)
+{
+    if (recording()) return put_raw(r, t, c);
+    uint8_t a[16] = {(uint8_t)(r - ed.row), (uint8_t)(t - ed.track)};
+    cell_pack(c, a + 2);
+    int k = act(A_CELL_SET, a, 16);
+    return k == ACT_OK || k == ACT_SKIP;
+}
+static void cursor_to(int r, int t)     /* the cursor moved by hand: a CURSOR */
+{
+    uint8_t cu[2] = {(uint8_t)(r - ed.row), (uint8_t)(t - ed.track)};
+    act(A_CURSOR, cu, 2);
+}
 static void advance(void)
 {
     rec_pat_t p;
-    if (!rec_pattern(pat(), &p) && p.step) ed.row = ui_clamp(ed.row + p.step, 0, rows() - 1);
+    if (!rec_pattern(pat(), &p) && p.step) cursor_to(ui_clamp(ed.row + p.step, 0, rows() - 1), ed.track);
 }
 /* a note at a cell: the current instrument and its volume (a key's: ui_key_vol); the cell's commands stay */
 static void note_into(rec_cell_t *c, int m, int vol)
@@ -290,8 +316,18 @@ static void key_down(int n)
     int row = ed.row, held = 0, maxt = -1;
     t = ed.track;
     for (int k = 0; k < 27; k++) if (edb.held_track[k] >= 0) { held = 1; if (edb.held_track[k] > maxt) maxt = edb.held_track[k]; }
-    if (held && ed.chord_row >= 0) { row = ed.chord_row; t = maxt + 1; }
-    else { ed.chord_row = row; advance(); }
+    if (!held || ed.chord_row < 0) {                    /* (a note alone: WRITE_NOTE at the cursor, then EDIT STEP's
+                                                         * move a CURSOR of its own) */
+        rec_pat_t p;
+        uint8_t a[2] = {(uint8_t)m, (uint8_t)ui_key_vol(n)}, cu[2] = {0, 0};
+        ed.chord_row = row;
+        if (act(A_WRITE_NOTE, a, 2) != ACT_OK) return;
+        keep_held(n, t, -1, 0);
+        if (!rec_pattern(pat(), &p) && p.step) cu[0] = (uint8_t)(ui_clamp(ed.row + p.step, 0, rows() - 1) - ed.row);
+        act(A_CURSOR, cu, 2);
+        return;
+    }
+    row = ed.chord_row; t = maxt + 1;
     if (t >= tracks()) return;
     write_note(row, t, n, &c);
     if (put(row, t, &c)) keep_held(n, t, -1, 0);
@@ -466,6 +502,19 @@ static void cell_knob(int e, int s, int coarse)
 }
 
 /* --------------------------------------------------------------------------------- blocks --- */
+/* a block as the block actions carry it: its corner from the cursor, its rows and tracks less 1; then x, y */
+static void blk_put(uint8_t *a, const int *b, int x, int y)
+{
+    a[0] = (uint8_t)(b[0] - ed.row); a[1] = (uint8_t)(b[2] - ed.track);
+    a[2] = (uint8_t)(b[1] - b[0]); a[3] = (uint8_t)(b[3] - b[2]);
+    a[4] = (uint8_t)x; a[5] = (uint8_t)y;
+}
+static int blk_act(int id, const int *b, int x, int y) { uint8_t a[6]; blk_put(a, b, x, y); return act(id, a, 6); }
+static int blk_of(const uint8_t *p, int *b)            /* the block a block action names; 0: not within the pattern */
+{
+    b[0] = ed.row + (int8_t)p[0]; b[1] = b[0] + p[2]; b[2] = ed.track + (int8_t)p[1]; b[3] = b[2] + p[3];
+    return b[0] >= 0 && b[1] < rows() && b[2] >= 0 && b[3] < tracks();
+}
 static void block_of_anchor(void)
 {
     ed.b[0] = ed.ar < ed.row ? ed.ar : ed.row; ed.b[1] = ed.ar > ed.row ? ed.ar : ed.row;
@@ -500,8 +549,8 @@ static void f_paste(int t, int r, rec_cell_t *c, void *a)
 static void f_rows(int t, int r, rec_cell_t *c, void *a)
 {
     int ins = *(int *)a;
-    if (r < ed.row) return;
-    if (ins) { if (r == ed.row) memset(c, 0, sizeof *c); else ed_old(t, r - 1, c); }
+    if (r < bl[0]) return;
+    if (ins) { if (r == bl[0]) memset(c, 0, sizeof *c); else ed_old(t, r - 1, c); }
     else ed_old(t, r + 1, c);                           /* (past the last row: none) */
 }
 static void f_transpose(int t, int r, rec_cell_t *c, void *a)
@@ -571,18 +620,21 @@ static void drop_float(void)
     each_track(t0, t1, f_drop, 0);
     ed.floating = 0;
 }
-static void take_inst(int from)
+static void take_inst(int from) { if (act(A_TAKE_CELL_INSTRUMENT, 0, 0) == ACT_NOTMET) ui_refuse_t(from, TX("NO INSTRUMENT HERE")); }
+static int take_inst_do(void)           /* TAKE_CELL_INSTRUMENT: the cell's instrument (else its track's there) the current one */
 {
     rec_cell_t c;
     cell_at(ed.row, ed.track, &c);
-    int ref = (c.has & RC_INS) ? c.cart << 8 | c.slot : ed_inst_at(pat(), ed.row, ed.track);
+    int ref = (c.has & RC_INS) ? c.cart << 8 | c.slot : ed_inst_at(pat(), ed.row, ed.track), r = ACT_OK;
     char nm[16], rt[8], v[48];
-    if (ref < 0 || !ui_inst_name((uint16_t)ref, nm)) { ui_refuse_t(from, TX("NO INSTRUMENT HERE")); return; }
+    if (ref < 0 || !ui_inst_name((uint16_t)ref, nm)) return ACT_NOTMET;
+    if (ref == ui_cur.inst) r = ACT_SKIP;               /* (told all the same) */
     ui_set_inst((uint16_t)ref);
     ui_ref_text(rt, (uint16_t)ref);
     int eng = ui_cart_kind((uint8_t)(ref >> 8));
     ui_fmt(v, sizeof v, "%s %s %s", rt, nm, T(ENG_SHORT[eng]));
     ui_toast(v);
+    return r;
 }
 
 enum { M_MARK = 1, M_TAKE, M_COPY, M_CUT, M_PASTE, M_PASTE_MIX, M_CLEAR, M_MOVE, M_SWAP, M_INSERT, M_DELETE, M_TRANSPOSE,
@@ -607,31 +659,55 @@ static void go_to(int n)
     clamp_cursor();
     clamp_slot();
 }
-static void own_new(void)
-{
-    ed_own_empty();                                     /* (8 x 64 again, whatever its size was) */
-    go_to(UI_EDITOR_PATTERN);
-}
-static int load_from, store_to;
-static void load_go(void)
-{
-    if (ed_copy_pattern((uint8_t)load_from, UI_EDITOR_PATTERN)) return;
-    go_to(UI_EDITOR_PATTERN);
-    ui_toast(ui_txt_h(TX("PATTERN # LOADED"), load_from));
-}
+static void own_new(void) { uint8_t a[2] = {0, (uint8_t)ed.track}; act(A_PATTERN_EMPTY, a, 2); }
+static int load_from, store_to, store_new;
+static void load_go(void) { uint8_t a[3] = {(uint8_t)load_from, 0, (uint8_t)ed.track}; act(A_PATTERN_LOAD, a, 3); }
 static void load_pick(int n) { load_from = n; ed_own_ask(load_go); }
-static void store_go(void)
+static void store_go(void) { uint8_t a[2] = {(uint8_t)store_to, (uint8_t)store_new}; act(A_PATTERN_STORE, a, 2); }
+/* PATTERN_OPEN, _EMPTY, _LOAD, _STORE: a pattern into the EDITOR (anywhere: shown when it is next), the cursor where it
+ * was put (STORE: kept) */
+static int pat_act(int id, const uint8_t *p)
 {
-    int from = pat();
-    if (ed_copy_pattern((uint8_t)from, (uint8_t)store_to)) return;
-    if (from == UI_EDITOR_PATTERN) ed_own_empty();      /* (its notes moved into the numbered one) */
-    go_to(store_to);
-    ui_toast(ui_txt_h(TX("STORED IN PATTERN #"), store_to));
+    rec_pat_t q;
+    int r = ACT_OK, row = 0, track = 0;
+    if (id == A_PATTERN_OPEN || id == A_PATTERN_LOAD) { row = p[1]; track = p[2]; }   /* (EMPTY, STORE: 2 B) */
+    switch (id) {
+    case A_PATTERN_OPEN:
+        if (p[0] > 0xFD || rec_pattern(p[0], &q)) return ACT_NOTMET;
+        go_to(p[0]);
+        break;
+    case A_PATTERN_EMPTY:
+        ed_own_empty();                                 /* (8 x 64 again, whatever its size was) */
+        go_to(UI_EDITOR_PATTERN);
+        row = p[0]; track = p[1];
+        break;
+    case A_PATTERN_LOAD:
+        if (p[0] > 0xFD || rec_pattern(p[0], &q)) return ACT_NOTMET;
+        if (ed_copy_pattern(p[0], UI_EDITOR_PATTERN)) return ACT_FULL;
+        go_to(UI_EDITOR_PATTERN);
+        ui_toast(ui_txt_h(TX("PATTERN # LOADED"), p[0]));
+        break;
+    default: {                                          /* STORE: number, 1 NEW (it comes out under that number) */
+        int from = pat();
+        row = ed.row; track = ed.track;
+        if (p[0] > 0xEF || p[0] == from || (p[1] && rec_free_pattern() != p[0])) return ACT_NOTMET;
+        if (ed_copy_pattern((uint8_t)from, p[0])) return ACT_FULL;
+        if (from == UI_EDITOR_PATTERN) ed_own_empty();  /* (its notes moved into the numbered one) */
+        go_to(p[0]);
+        ui_toast(ui_txt_h(TX("STORED IN PATTERN #"), p[0]));
+    }
+    }
+    ed.row = row; ed.track = track;
+    clamp_cursor();
+    clamp_slot();
+    ui_dirty();
+    return r;
 }
 static void store_own(void) { if (own()) store_go(); else ed_own_ask(store_go); }   /* (from a numbered one: as any move) */
 static void store_answer(int a) { if (a == 1) store_own(); }
 static void store_pick(int n)
 {
+    store_new = n == ED_PICK_NEW;
     if (n == ED_PICK_NEW && (n = rec_free_pattern()) < 0) { ui_toast_t(TX("NO FREE PATTERN")); return; }
     store_to = n;
     if (!ed_pattern_holds((uint8_t)n)) { store_own(); return; }
@@ -704,34 +780,34 @@ static void block_pick(int a)
         ui_toast_t(TX("SELECT, ALG: MARK  SEL: ITS MENU"));
         return;
     case M_COPY:
-        if (ed_clip_copy(pat(), b[0], b[1], b[2], b[3])) { ui_toast_t(TX("BLOCK TOO BIG TO COPY")); return; }
+        if (blk_act(A_BLOCK_COPY, b, 0, 0) == ACT_NOTMET) { ui_toast_t(TX("BLOCK TOO BIG TO COPY")); return; }
         ui_fmt(v, sizeof v, T("COPIED %d X %d"), b[1] - b[0] + 1, b[3] - b[2] + 1);
         ui_toast(v);
         return;
     case M_CUT:
-        if (ed_clip_copy(pat(), b[0], b[1], b[2], b[3])) { ui_toast_t(TX("BLOCK TOO BIG TO COPY")); return; }
-        each_track(b[2], b[3], f_clear, 0);
+        if (blk_act(A_BLOCK_CUT, b, 0, 0) == ACT_NOTMET) { ui_toast_t(TX("BLOCK TOO BIG TO COPY")); return; }
         ed.block = 0;
         return;
     case M_PASTE: case M_PASTE_MIX:
         if (!ed_clip_rows()) { ui_toast_t(TX("NOTHING COPIED")); return; }
-        paste_r0 = ed.row; paste_t0 = ed.track; paste_mix = a == M_PASTE_MIX;
-        each_track(ed.track, ed.track + ed_clip_tracks() - 1, f_paste, 0);
+        b[0] = b[1] = ed.row; b[2] = b[3] = ed.track;
+        blk_act(a == M_PASTE ? A_BLOCK_PASTE : A_BLOCK_PASTE_MIX, b, 0, 0);
         return;
-    case M_CLEAR: each_track(b[2], b[3], f_clear, 0); ed.block = 0; return;
+    case M_CLEAR: blk_act(A_BLOCK_CLEAR, b, 0, 0); ed.block = 0; return;
     case M_MOVE: case M_SWAP:
+        cursor_to(b[0], b[2]);
         ed.floating = 1; ed.fl_swap = a == M_SWAP;
         memcpy(ed.fl_src, b, sizeof ed.fl_src);
-        ed.fl_row = ed.row = b[0]; ed.fl_track = ed.track = b[2]; ed.block = 0;
+        ed.fl_row = ed.row; ed.fl_track = ed.track; ed.block = 0;
         ui_toast(a == M_MOVE ? T("MOVE: SEL PUTS IT DOWN") : T("SWAP: SEL PUTS IT DOWN"));
         return;
-    case M_INSERT: case M_DELETE: {
-        int ins = a == M_INSERT;
-        each_track(b[2], ed.block ? b[3] : tracks() - 1, f_rows, &ins);
+    case M_INSERT: case M_DELETE:                       /* (from the cursor's row, on the block's tracks or all to the right) */
+        b[0] = b[1] = ed.row;
+        if (!ed.block) b[3] = tracks() - 1;
+        blk_act(a == M_INSERT ? A_ROW_INSERT : A_ROW_DELETE, b, 0, 0);
         return;
-    }
     case M_TRANSPOSE: ed.tmode = 1; ed.transpose = 0; memcpy(ed.tb, b, sizeof ed.tb); ui_toast_t(TX("K1: TRANSPOSE, SEL: DONE")); return;
-    case M_INTERP: each_track(b[2], b[3], f_interp, 0); return;
+    case M_INTERP: blk_act(A_BLOCK_INTERPOLATE, b, 0, 0); return;
     case M_REVERT: {
         ui_ask_revert(own() ? T("REVERT THE PATTERN TO SAVED?") : ui_txt_h(TX("REVERT PATTERN # TO SAVED?"), pat()), 0,
                       revert_go);       /* (it copies its lines) */
@@ -745,8 +821,7 @@ static void block_pick(int a)
 }
 static void transpose(int d)
 {
-    memcpy(bl, ed.tb, sizeof bl);
-    if (!each_track(ed.tb[2], ed.tb[3], f_transpose, &d)) return;
+    if (blk_act(A_BLOCK_TRANSPOSE, ed.tb, d, 0) != ACT_OK) return;
     ed.transpose += d;
     char v[8];
     ui_fmt(v, sizeof v, "%s%02X", ed.transpose > 0 ? "+" : ed.transpose < 0 ? "-" : "", ed.transpose < 0 ? -ed.transpose : ed.transpose);
@@ -754,7 +829,11 @@ static void transpose(int d)
 }
 static void block_menu(void)
 {
-    if (ed.floating) { drop_float(); return; }
+    if (ed.floating) {                                  /* (put down: MOVE / SWAP, from where it was to where it is) */
+        ed.floating = 0;
+        blk_act(ed.fl_swap ? A_BLOCK_SWAP : A_BLOCK_MOVE, ed.fl_src, ed.fl_row - ed.fl_src[0], ed.fl_track - ed.fl_src[2]);
+        return;
+    }
     if (ed.tmode) {
         char v[24];
         ed.tmode = 0;
@@ -806,10 +885,23 @@ static void block_menu(void)
 
 /* ------------------------------------------------------------------- GLO: the properties --- */
 static int new_ntrk, new_rows, new_step;
-static void resize_go(void)
+static int cur_step(void);
+static void resize_go(void)             /* a FIELD_SET of the one that changed */
 {
-    ed_rewrite(pat(), 1, 0, 0, 0, new_ntrk, new_rows, new_step);      /* (no track rewritten: only the size) */
+    int f = new_ntrk != tracks() ? 0 : new_rows != rows() ? 1 : 2;
+    act_field(REC_PATTERN, 0xFF, 0, f, f == 0 ? new_ntrk : f == 1 ? new_rows : new_step);
+}
+int ed_field(int num, int item, int f, int32_t v)
+{
+    static const int16_t MAX[3] = {16, PAT_ROWS_MAX, 16};
+    if (ui_screen_now() != &SCR_EDITOR || (num != 0xFF && num != pat()) || item || f > 2 || v < (f < 2) || v > MAX[f]) return ACT_NOTMET;
+    int n[3] = {tracks(), rows(), cur_step()};
+    if (n[f] == v) return ACT_SKIP;
+    n[f] = (int)v;
+    if (ed_rewrite(pat(), 1, 0, 0, 0, n[0], n[1], n[2])) return ACT_FULL;   /* (no track rewritten: only the size) */
     clamp_cursor();
+    clamp_slot();
+    return ACT_OK;
 }
 static void resize_answer(int a) { if (a == 1) resize_go(); }
 static void resize(int ntrk, int nrows, int step)
@@ -938,13 +1030,15 @@ static void nf_open(void)
     ed.nf_cells = 0;
     ed.nf_changed = 0;
     ed.note_ed = 1;
-    ui_edit_session(1);                 /* the mode's copy: HOME puts back what it changed */
+    uint8_t a[2] = {AE_NOTE_EDITOR, 0};
+    act(A_EDIT_BEGIN, a, 2);            /* the mode's copy: HOME puts back what it changed */
     nf_clamp();
 }
 static void nf_close(int keep)
 {
-    if (!keep && ed.nf_changed) ui_edit_session_drop(); /* HOME: every cell changed since EDIT as it was */
-    else ui_edit_session(0);
+    uint8_t a[2] = {AE_NOTE_EDITOR, (uint8_t)!(!keep && ed.nf_changed)};   /* (HOME: every cell changed since EDIT as
+                                                         * it was) */
+    act(A_EDIT_END, a, 2);
     if (ed.nf_block) ed.nf_block = 0;                   /* (the block stays marked; its lines are not the grid's slots) */
     else if (ed.nf_line == L_VOL) ed.slot = 0;
     else if (ed.nf_line >= L_CMD) ed.slot = ed.nf_line - L_CMD + 1;
@@ -1123,12 +1217,15 @@ static void f_block(int t, int r, rec_cell_t *c, void *a)
         else set_cmd(c, c->n, nx);
     }
 }
-static void blk_do(int op)
+static void blk_do(int op)              /* BLOCK_SET: block, the op, v (3 B), the line's key, the kind (4 B), its engine */
 {
-    bo.op = (int16_t)op; bo.out = 0;
-    if (!each_track(bl[2], bl[3], f_block, 0)) return;
-    ed.nf_changed = 1;
-    if (bo.out) ui_toast(ui_txt_d(TX("CELLS LEFT OUT: #"), bo.out / 2));
+    uint8_t a[15];
+    blk_put(a, bl, op, bo.v);
+    a[6] = (uint8_t)(bo.v >> 8); a[7] = (uint8_t)(bo.v >> 16);
+    a[8] = (uint8_t)bo.k; a[9] = (uint8_t)(bo.k >> 8);
+    a[10] = (uint8_t)bo.q.c; a[11] = (uint8_t)(bo.q.c >> 8); a[12] = (uint8_t)bo.q.sub; a[13] = bo.q.g;
+    a[14] = bo.eng;
+    act(A_BLOCK_SET, a, 15);
 }
 /* a value line turned: K1 / K2 shift (op) every value by d, stopping where the first meets lo or hi; K3 / K4 (set), or
  * one value held, set them all (sop): the first turn to the highest (up) or the lowest (down), then on by d. none: where
@@ -1258,9 +1355,8 @@ static void nf_knob(int s, int big)
 static void nf_move(int e, int s)
 {
     if (ed.nf_cells) {                                  /* SEL tapped: the rows and tracks */
-        if (e == K_SELECT) ed.row = ui_clamp(ed.row + s, 0, rows() - 1);
-        else ed.track = ui_clamp(ed.track + sign(s), 0, tracks() - 1);
-        scroll_x();
+        if (e == K_SELECT) cursor_to(ui_clamp(ed.row + s, 0, rows() - 1), ed.track);
+        else cursor_to(ed.row, ui_clamp(ed.track + sign(s), 0, tracks() - 1));
         ed.nf_line = ed.nf_want;
         nf_clamp();
     } else if (e == K_SELECT) { ed.nf_line += s; nf_clamp(); ed.nf_want = ed.nf_line; }
@@ -1494,9 +1590,8 @@ static void mark(int e, int s)
 {
     if (ed.note_ed) return;                             /* no blocks in the note editor */
     if (!ed.block) { ed.ar = ed.row; ed.at = ed.track; }
-    if (e == K_SELECT) ed.row = ui_clamp(ed.row + s, 0, rows() - 1);
-    else ed.track = ui_clamp(ed.track + sign(s), 0, tracks() - 1);
-    scroll_x();
+    if (e == K_SELECT) cursor_to(ui_clamp(ed.row + s, 0, rows() - 1), ed.track);
+    else cursor_to(ed.row, ui_clamp(ed.track + sign(s), 0, tracks() - 1));
     block_of_anchor();
 }
 static void knob(int e, int s, int coarse)
@@ -1510,15 +1605,110 @@ static void knob(int e, int s, int coarse)
     if (ed.tmode && e == K_K1) { transpose(s * (coarse ? 12 : 1)); return; }
     if (ed.marking && (e == K_SELECT || e == K_ALG)) { mark(e, s); return; }     /* after SEL, MARK */
     if (e == K_SELECT || e == K_ALG) {
+        uint8_t cu[2] = {0, 0};
         ed.block = 0;
-        if (e == K_SELECT) ed.row = ui_clamp(ed.row + s * (coarse ? 16 : 1), 0, rows() - 1);
-        else ed.track = ui_clamp(ed.track + sign(s), 0, tracks() - 1);
-        scroll_x();
+        if (e == K_SELECT) cu[0] = (uint8_t)(ui_clamp(ed.row + s * (coarse ? 16 : 1), 0, rows() - 1) - ed.row);
+        else cu[1] = (uint8_t)(ui_clamp(ed.track + sign(s), 0, tracks() - 1) - ed.track);
+        act(A_CURSOR, cu, 2);
         if (ed.floating) { ed.fl_row = ed.row; ed.fl_track = ed.track; }
         clamp_slot();
         return;
     }
     cell_knob(e, s, coarse);
+}
+/* the EDITOR's actions (act.h), on the pattern it is on, at its cursor: (E) the EDITOR open */
+static int rec_do(int on);
+int ed_act(int id, const uint8_t *p, int n)
+{
+    rec_cell_t c;
+    int b[4], r;
+    (void)n;
+    if (id >= A_PATTERN_OPEN && id <= A_PATTERN_STORE) return pat_act(id, p);
+    if (ui_screen_now() != &SCR_EDITOR) return ACT_NOTMET;
+    if (id >= A_BLOCK_COPY && id <= A_BLOCK_SET) {
+        if (!blk_of(p, b)) return ACT_NOTMET;
+        memcpy(bl, b, sizeof bl);
+        switch (id) {
+        case A_BLOCK_COPY: return ed_clip_copy(pat(), b[0], b[1], b[2], b[3]) ? ACT_NOTMET : ACT_OK;
+        case A_BLOCK_CUT:
+            if (ed_clip_copy(pat(), b[0], b[1], b[2], b[3])) return ACT_NOTMET;
+            /* fall through */
+        case A_BLOCK_CLEAR: r = each_track(b[2], b[3], f_clear, 0); break;
+        case A_BLOCK_PASTE: case A_BLOCK_PASTE_MIX:
+            if (!ed_clip_rows()) return ACT_NOTMET;
+            paste_r0 = b[0]; paste_t0 = b[2]; paste_mix = id == A_BLOCK_PASTE_MIX;
+            r = each_track(b[2], b[2] + ed_clip_tracks() - 1, f_paste, 0);
+            break;
+        case A_BLOCK_MOVE: case A_BLOCK_SWAP:
+            memcpy(ed.fl_src, b, sizeof ed.fl_src);
+            ed.fl_row = b[0] + (int8_t)p[4]; ed.fl_track = b[2] + (int8_t)p[5]; ed.fl_swap = id == A_BLOCK_SWAP;
+            ed.floating = 1;
+            drop_float();
+            r = 1;
+            break;
+        case A_BLOCK_TRANSPOSE: { int d = (int8_t)p[4]; r = each_track(b[2], b[3], f_transpose, &d); break; }
+        case A_BLOCK_INTERPOLATE: if (b[1] <= b[0]) return ACT_NOTMET; r = each_track(b[2], b[3], f_interp, 0); break;
+        case A_ROW_INSERT: case A_ROW_DELETE: { int ins = id == A_ROW_INSERT; r = each_track(b[2], b[3], f_rows, &ins); break; }
+        default:                                        /* BLOCK_SET: the note editor's line on a block */
+            bo.op = p[4];
+            bo.v = (int32_t)((uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24) >> 8;
+            bo.k = (uint16_t)(p[8] | p[9] << 8);
+            bo.q.c = (int16_t)(p[10] | p[11] << 8); bo.q.sub = (int8_t)p[12]; bo.q.g = p[13];
+            bo.eng = p[14];
+            bo.out = 0;
+            r = each_track(b[2], b[3], f_block, 0);
+            if (r && bo.out) ui_toast(ui_txt_d(TX("CELLS LEFT OUT: #"), bo.out / 2));
+        }
+        if (!r) return ACT_FULL;
+        if (ed.note_ed) ed.nf_changed = 1;
+        clamp_slot();
+        ui_dirty();
+        return ACT_OK;
+    }
+    switch (id) {
+    case A_CELL_SET: {                                  /* ± rows, ± tracks, the cell (cell_pack's) */
+        uint8_t o[14];
+        int rr = ed.row + (int8_t)p[0], t = ed.track + (int8_t)p[1];
+        if (rr < 0 || rr >= rows() || t < 0 || t >= tracks()) return ACT_NOTMET;
+        cell_at(rr, t, &c);
+        cell_pack(&c, o);
+        if (!memcmp(o, p + 2, 14)) return ACT_SKIP;
+        memset(&c, 0, sizeof c);
+        c.has = p[2]; c.note = p[3]; c.cart = p[4]; c.slot = p[5]; c.vol = p[6]; c.n = p[7] < 4 ? p[7] : 4;
+        memcpy(c.cmd, p + 8, 8);
+        return put_raw(rr, t, &c) ? ACT_OK : ACT_FULL;
+    }
+    case A_TAKE_CELL_INSTRUMENT: return take_inst_do();
+    case A_EDITOR_REC: return rec_do(p[0]);
+    case A_PLAY: {                                      /* its pattern looped from ± rows of the cursor; p[3] bit 2: a
+                                                         * song playing it hands over on its row */
+        player_state_t st;
+        int rr = ed.row + (int8_t)p[1];
+        ui_player_state(&st);
+        if (st.playing && st.what == PL_LOOP && st.pat == pat()) return ACT_SKIP;
+        if ((p[3] & 4) && st.playing && st.what == PL_SONG && st.pat == pat()) rr = st.row;
+        if (rr < 0 || rr >= rows()) return ACT_NOTMET;
+        player_play_pattern(pat(), (uint8_t)rr);
+        return ACT_OK;
+    }
+    }
+    if (id == A_CURSOR) {                               /* ± rows, ± tracks */
+        int r = ed.row + (int8_t)p[0], t = ed.track + (int8_t)p[1];
+        if (r < 0 || r >= rows() || t < 0 || t >= tracks()) return ACT_NOTMET;
+        if (!p[0] && !p[1]) return ACT_SKIP;
+        ed.row = r; ed.track = t;
+        scroll_x();
+        clamp_slot();
+        ui_dirty();
+        return ACT_OK;
+    }
+    if (id == A_WRITE_NOTE) {                           /* note, volume (0xFF: none) */
+        cell_at(ed.row, ed.track, &c);
+        note_into(&c, p[0], p[1]);
+        if (p[1] > 127) c.has &= (uint8_t)~RC_VOL;
+        return put_raw(ed.row, ed.track, &c) ? ACT_OK : ACT_FULL;
+    }
+    return ACT_NOTMET;
 }
 /* the state's cursor (specs/connections.md): the pattern (FE its own), the cursor's row and track, bit 0 its own
  * pattern holds anything */
@@ -1530,7 +1720,7 @@ static void state_cursor(uint8_t *c)
     c[3] = (uint8_t)(ed_own_holds() ? 1 : 0);
 }
 static int env_to;
-static void env_go(void) { go_to(env_to); }
+static void env_go(void) { uint8_t a[3] = {(uint8_t)env_to, 0, (uint8_t)ed.track}; act(A_PATTERN_OPEN, a, 3); }
 static void env_pick(int n) { env_to = n; ed_own_ask(env_go); }
 static int tap(int b)
 {
@@ -1562,8 +1752,7 @@ static int tap(int b)
     }
     if (b == B_SEL) { block_menu(); return 1; }
     if (b == B_LFO && ed.nf_block) {                   /* the block cleared, the note editor open on it */
-        each_track(bl[2], bl[3], f_clear, 0);
-        ed.nf_changed = 1;
+        blk_act(A_BLOCK_CLEAR, bl, 0, 0);
         nf_clamp();
         return 1;
     }
@@ -1613,23 +1802,31 @@ static void rec(void)
 {
     if (ed.armed) { ed.armed = 0; ui_toast_t(TX("TAKE CANCELLED")); return; }
     if (ed.take) { stop_recording(); return; }
-    ed.rec = !ed.rec;
+    uint8_t a[1] = {(uint8_t)!ed.rec};
+    act(A_EDITOR_REC, a, 1);
+}
+static int rec_do(int on)               /* EDITOR_REC */
+{
+    if (!ed.rec == !on) return ACT_SKIP;
+    if (ed.take || ed.armed) return ACT_NOTMET;
+    ed.rec = (uint8_t)(on != 0);
     player_state_t st;
     ui_player_state(&st);
     if (ed.rec) {                                       /* (the EDITOR's loop plays on: the keys write step by step) */
         if (st.playing && st.what == PL_SONG) { player_pause(); ui_toast_t(TX("SONG PAUSED: WRITING")); }
         else ui_toast_t(TX("REC ON: KEYS WRITE"));
     } else ui_toast_t(TX("REC OFF: KEYS PLAY"));
+    return ACT_OK;
 }
 static int play_down(void)
 {
     player_state_t st;
     ui_player_state(&st);
-    if (!ed.rec) {                                      /* the shown pattern loops from the cursor's row */
-        if (st.playing && st.what == PL_LOOP && st.pat == pat()) player_pause();
-        else if (st.playing && st.what == PL_SONG && st.pat == pat())
-            player_play_pattern(pat(), (uint8_t)st.row);   /* (a song playing it hands over on the same row) */
-        else player_play_pattern(pat(), (uint8_t)ed.row);
+    if (!ed.rec) {                                      /* the shown pattern loops from the cursor's row (a song playing
+                                                         * it hands over on the same row) */
+        uint8_t a[4] = {AT_EDITOR, 0, 0, 4};
+        int on = st.playing && st.what == PL_LOOP && st.pat == pat();
+        act(on ? A_PAUSE : A_PLAY, a, on ? 1 : 4);
         return 2;
     }
     if (ed.armed) { ed.armed = 0; ui_toast_t(TX("TAKE CANCELLED")); return 2; }
@@ -1849,6 +2046,8 @@ void ed_editor_goto(uint8_t p, int row, int track)
 }
 void ed_editor_open(uint8_t p, int row, int track, int fusion_inst)
 {
+    uint8_t a[3] = {p, (uint8_t)row, (uint8_t)track};
+    act(A_PATTERN_OPEN, a, 3);                          /* (recorded: the EDITOR on it; the screen itself is not an action) */
     ui_cur.pattern = p;
     ed.want = 1;
     ed.want_row = row;

@@ -115,6 +115,8 @@ void store_builtin_extra(const builtin_rec_t *r);
 /* every built-in: builtin.c's, then the extras (seeding's layout lists them all) */
 int store_builtin_count(void);
 const builtin_rec_t *store_builtin_at(int i);
+const builtin_rec_t *store_builtin_packed(const uint8_t *p);   /* a read's record that is a packed built-in
+                                                                 * cartridge's (its slots: bi_slot), else 0 */
 
 /* ---- the edit memory (specs/files/ram.md#editing-and-saving) ----
  * What differs from the flash, as pieces, each piece once: a pattern's tracks (id 0-15, each a stream ending in

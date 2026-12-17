@@ -10,10 +10,19 @@
     "use strict";
     const D = PTFM.draw, F = D.F, M = PTFM.model, U = PTFM.ui, B = U.B, E = U.E, P = PTFM.player, C = PTFM.cmds;
     const Y0 = U.BODY_Y;
-    const ed = { view: 8, row: 0, track: 0, left: 0, rec: false, noteEd: false, sess: null, anchor: null, block: null, marking: false, float: null, slot: 1,
-                 transpose: 0, tmode: false, arp: false, held: {}, chordRow: null, takeRow: 0, bl: null };
+    const ed = { view: 8, row: 0, track: 0, left: 0, rec: false, noteEd: false, nfChanged: false, anchor: null, block: null, marking: false, float: null,
+                 slot: 1, transpose: 0, tmode: false, arp: false, held: {}, chordRow: null, takeRow: 0, bl: null };
     U.editor = ed;
     let clip = null, playHoldO = null;
+    /* the actions (act.js): the EDITOR's own, on the pattern it is on, relative to its cursor (fw/core/ui/scr_editor.c's
+     * ed_act). A cell as CELL_SET carries it: what it has (RC_*), note (a note off 01), instrument (2 B), volume, its
+     * commands' count and 4 commands; what it lacks 0 */
+    const A = PTFM.act;
+    const RC_NOTE = 1, RC_VOL = 2, RC_INS = 4, RC_CMD = 8, NOTE_OFF = 1;
+    const ENG = [null, "DX7", "JUNO", "TB303", "SAMPLER", "FUSION", "CHIP", "FAVORITES"];   /* (an engine's number: the kinds') */
+    const engNum = e => Math.max(0, ENG.indexOf(e == null ? null : e));
+    const sb = v => v << 24 >> 24;                       /* (a signed byte) */
+    const here = () => U.screen === scr;                /* (E): the EDITOR open */
 
     /* the pattern edited: the one picked, or the EDITOR's own when that is gone (it is always there;
      * specs/ui/screens/editor.md#the-editors-own-pattern) */
@@ -60,15 +69,48 @@
 
     /* ------------------------------------------------------------------ writing --- */
     const live = () => recording();
-    /* a cell written: an edit, heard at once (a take's notes too, each as it comes); the edit memory full ends a take */
-    function put(r, t, c) {
+    /* the note editor's edit mode (EDIT_BEGIN 1): each pattern changed in it as it was, for HOME's drop */
+    let nsess = null;
+    function sessKeep() {
+        const n = U.pattern;
+        if (nsess) nsess.add("cells" + n, () => M.pattern(n) && M.pattern(n).cells, v => { if (M.pattern(n)) M.pattern(n).cells = v; });
+    }
+    const cellsEdit = fn => { sessKeep(); return U.edit(fn); };
+    /* a cell written as it is: an edit, heard at once (a take's notes too, each as it comes); the edit memory full ends a take */
+    function putRaw(r, t, c) {
         const p = pat();
         if (r < 0 || r >= p.rows || t < 0 || t >= p.tracks) return false;
-        const ok = U.edit(() => { p.cells[r * 16 + t] = c; });
-        if (!ok && live()) stopRecording();
+        const ok = cellsEdit(() => { p.cells[r * 16 + t] = M.cellEmpty(c) ? null : c; });
+        if (!ok) stopRecording();
+        else if (ed.noteEd) ed.nfChanged = true;
         return ok;
     }
-    function advance() { const p = pat(); if (p.step) ed.row = U.clamp(ed.row + p.step, 0, p.rows - 1); }
+    function cellPack(c) {
+        const o = new Array(14).fill(0);
+        if (M.cellEmpty(c)) return o;
+        o[0] = (c.note != null ? RC_NOTE : 0) | (c.vol != null ? RC_VOL : 0) | (c.inst != null ? RC_INS : 0) | (c.cmds.length ? RC_CMD : 0);
+        if (c.note != null) o[1] = c.note === M.OFF ? NOTE_OFF : c.note;
+        if (c.inst != null) { o[2] = c.inst >> 8 & 255; o[3] = c.inst & 255; }
+        if (c.vol != null) o[4] = c.vol;
+        c.cmds.slice(0, 4).forEach((x, i) => { o[6 + 2 * i] = x.c & 255; o[7 + 2 * i] = x.v & 255; });
+        o[5] = Math.min(4, c.cmds.length);
+        return o;
+    }
+    function cellOf(p, at) {                            /* CELL_SET's cell at p[at] (null: empty) */
+        const h = p[at], c = M.newCell(h & RC_NOTE ? (p[at + 1] === NOTE_OFF ? M.OFF : p[at + 1]) : null,
+                                       h & RC_INS ? p[at + 2] << 8 | p[at + 3] : null, h & RC_VOL ? p[at + 4] : null);
+        if (h & RC_CMD) for (let i = 0; i < Math.min(4, p[at + 5]); i++) c.cmds.push({ c: p[at + 6 + 2 * i], v: p[at + 7 + 2 * i] });
+        return M.cellEmpty(c) ? null : c;
+    }
+    /* a cell written by hand: CELL_SET, its place from the cursor's (a take's cells are written as it goes) */
+    function put(r, t, c) {
+        if (recording()) return putRaw(r, t, c);
+        const k = A.act(A.CELL_SET, [(r - ed.row) & 255, (t - ed.track) & 255].concat(cellPack(c)));
+        return k === A.OK || k === A.SKIP;
+    }
+    /* the cursor moved by hand: a CURSOR */
+    const cursorTo = (r, t) => A.act(A.CURSOR, [(r - ed.row) & 255, (t - ed.track) & 255]);
+    function advance() { const p = pat(); if (p.step) cursorTo(U.clamp(ed.row + p.step, 0, p.rows - 1), ed.track); }
 
     /* where a take's key lands by SETTINGS' QUANTIZE (specs/ui/screens/editor.md#realtime-takes), from where the take is
      * heard (h): the nearest line of 2, 3 or 4 rows from the pattern's start (halves up), ROW the nearest row: wait when
@@ -146,9 +188,16 @@
         if (live()) return;                                /* (the count-in: heard, not written) */
         /* step by step: a chord spreads to the next tracks on the same row */
         const heldNow = Object.values(ed.held);
-        let row = ed.row, t = ed.track;
-        if (heldNow.length && ed.chordRow != null) { row = ed.chordRow; t = Math.max(...heldNow.map(h => h.track)) + 1; }
-        else { ed.chordRow = row; advance(); }
+        if (!heldNow.length || ed.chordRow == null) {    /* (a note alone: WRITE_NOTE at the cursor, then EDIT STEP's move
+                                                         * a CURSOR of its own) */
+            const p = pat(), row = ed.row, t = ed.track;
+            ed.chordRow = row;
+            if (A.act(A.WRITE_NOTE, [m, U.keyVol(n)]) !== A.OK) return;
+            ed.held[n] = { track: t, row };
+            A.act(A.CURSOR, [p.step ? (U.clamp(ed.row + p.step, 0, p.rows - 1) - ed.row) & 255 : 0, 0]);
+            return;
+        }
+        const row = ed.chordRow, t = Math.max(...heldNow.map(h => h.track)) + 1;
         if (t >= pat().tracks) return;
         if (put(row, t, write(row, t, m, U.keyVol(n)))) ed.held[n] = { track: t, row };
     }
@@ -319,12 +368,15 @@
     }
     /* the pipette (ENV held; SEL → TAKE ITS INSTRUMENT): the cursor's cell's instrument becomes the
      * current one, the keys' and PRESETS'; on a cell naming none, the one its track plays at that row */
-    function takeInst(from) {
+    function takeInst(from) { if (A.act(A.TAKE_CELL_INSTRUMENT, []) === A.NOTMET) { U.refuse(from); U.toast("NO INSTRUMENT HERE"); } }
+    function takeInstDo() {                             /* TAKE_CELL_INSTRUMENT */
         const c = cellAt(ed.row, ed.track), ref = c && c.inst != null ? c.inst : M.trackInst(pat(), ed.row, ed.track);
-        if (ref == null || !M.inst(ref)) { U.refuse(from); U.toast("NO INSTRUMENT HERE"); return; }
+        if (ref == null || !M.inst(ref)) return A.NOTMET;
+        const r = ref === U.place ? A.SKIP : A.OK;      /* (told all the same) */
         U.setInst(ref);
         const t = M.instType(ref);
         U.toast(M.refText(ref) + " " + M.inst(ref).name + (t ? " " + M.ENGINES[t].short : ""));
+        return r;
     }
     /* SEL → RECORD PATTERN (ui.js's dialog, as LOOPS' ARP): REC puts its notes into the cursor's track
      * from the cursor's row, on to the pattern's end or once, at the song's ROWS A BEAT; only notes, each
@@ -356,8 +408,21 @@
             },
         });
     }
+    /* a block as the block actions carry it: its corner from the cursor, its rows and tracks less 1; then x, y */
+    const blkPut = (b, x, y) => [(b.r0 - ed.row) & 255, (b.t0 - ed.track) & 255, b.r1 - b.r0, b.t1 - b.t0, x & 255, y & 255];
+    const blkAct = (id, b, x = 0, y = 0) => A.act(id, blkPut(b, x, y));
+    function blkOf(p) {                                 /* the block a block action names; null: not within the pattern */
+        const q = pat(), r0 = ed.row + sb(p[0]), t0 = ed.track + sb(p[1]), b = { r0, r1: r0 + p[2], t0, t1: t0 + p[3] };
+        return b.r0 >= 0 && b.r1 < q.rows && b.t0 >= 0 && b.t1 < q.tracks ? b : null;
+    }
+    const cellBlock = () => ({ r0: ed.row, r1: ed.row, t0: ed.track, t1: ed.track });
     function blockMenu() {
-        if (ed.float) { dropFloat(); return; }
+        if (ed.float) {                                 /* (put down: MOVE / SWAP, from where it was to where it is) */
+            const fl = ed.float;
+            ed.float = null;
+            blkAct(fl.mode === "SWAP" ? A.BLOCK_SWAP : A.BLOCK_MOVE, fl.src, fl.row - fl.src.r0, fl.track - fl.src.t0);
+            return;
+        }
         if (ed.tmode) { ed.tmode = false; U.toast("TRANSPOSED " + M.sgn(ed.transpose, 2)); return; }
         const b = blockRect();
         /* the rarer actions in groups (specs/ui/dialogs.md#levels): ROWS, TRANSFORM (INTERPOLATE needs two
@@ -383,14 +448,9 @@
             /* the EDITOR's own pattern (specs/ui/screens/editor.md#the-editors-own-pattern): NEW PATTERN empties it,
              * LOAD A PATTERN copies one into it, STORE IN A PATTERN copies what the EDITOR shows into a numbered one,
              * the EDITOR following; every way to another asks first while its own holds anything (U.ownAsk) */
-            if (a === "NEW PATTERN") { U.ownAsk(() => { U.ownEmpty(); goTo(M.EDITOR_PATTERN); }); return; }
+            if (a === "NEW PATTERN") { U.ownAsk(() => A.act(A.PATTERN_EMPTY, [0, ed.track])); return; }
             if (a === "LOAD A PATTERN") {
-                U.patternList("LOAD INTO THE EDITOR", U.pattern, n => U.ownAsk(() => {
-                    U.edit(() => { const c = structuredClone(M.pattern(n)); c.n = M.EDITOR_PATTERN; delete c.rom; c.builtin = true;
-                                   M.state.patterns[M.EDITOR_PATTERN] = c; });
-                    goTo(M.EDITOR_PATTERN);
-                    U.toast("PATTERN " + M.hex(n) + " LOADED");
-                }), B.SEL);
+                U.patternList("LOAD INTO THE EDITOR", U.pattern, n => U.ownAsk(() => A.act(A.PATTERN_LOAD, [n, 0, ed.track])), B.SEL);
                 return;
             }
             if (a === "STORE IN A PATTERN") {
@@ -398,12 +458,7 @@
                 U.patternList("STORE THE PATTERN IN", null, n => {
                     const to = n === "NEW" ? M.freePattern() : n;
                     if (to < 0) { U.toast("NO FREE PATTERN"); return; }
-                    const go = () => {
-                        U.edit(() => { const c = structuredClone(M.pattern(from)); c.n = to; delete c.rom; delete c.builtin; M.state.patterns[to] = c; });
-                        if (from === M.EDITOR_PATTERN) U.ownEmpty();   /* (its notes moved into the numbered one) */
-                        goTo(to);
-                        U.toast("STORED IN PATTERN " + M.hex(to));
-                    };
+                    const go = () => A.act(A.PATTERN_STORE, [to, n === "NEW" ? 1 : 0]);
                     const store = () => (from === M.EDITOR_PATTERN ? go() : U.ownAsk(go));
                     if (!M.patternHolds(to)) { store(); return; }
                     U.ask(["PATTERN " + M.hex(to) + " WILL BE REPLACED", "DO YOU WANT TO CONTINUE?"], ["YES", "NO"], x => { if (x === "YES") store(); });
@@ -413,73 +468,67 @@
             if (a === "TAKE ITS INSTRUMENT") { takeInst(B.SEL); return; }
             /* MARK (specs/ui/screens/editor.md): SELECT / ALGORITHM then stretch a block from the cursor, SEL its menu */
             if (a === "MARK") { ed.marking = true; ed.anchor = { row: ed.row, track: ed.track }; ed.block = blockOf(ed.anchor); U.toast("SELECT, ALG: MARK  SEL: ITS MENU"); return; }
-            if ((a === "COPY" || a === "CUT") && packedBytes(b) > 2048) { clip = null; U.toast("BLOCK TOO BIG TO COPY"); return; }
-            if (a === "COPY") { clip = cut(b, false); U.toast("COPIED " + clip.rows + " X " + clip.tracks); }
-            if (a === "CUT") { U.edit(() => { clip = cut(b, true); }); ed.block = null; }
+            if (a === "COPY" || a === "CUT") {
+                if (blkAct(a === "COPY" ? A.BLOCK_COPY : A.BLOCK_CUT, b) === A.NOTMET) { U.toast("BLOCK TOO BIG TO COPY"); return; }
+                if (a === "COPY") U.toast("COPIED " + (b.r1 - b.r0 + 1) + " X " + (b.t1 - b.t0 + 1));
+                else ed.block = null;
+            }
             if (a === "PASTE" || a === "PASTE MIX") {
                 if (!clip) { U.toast("NOTHING COPIED"); return; }
-                U.edit(() => paste(clip, ed.row, ed.track, a === "PASTE MIX"));
+                blkAct(a === "PASTE" ? A.BLOCK_PASTE : A.BLOCK_PASTE_MIX, cellBlock());
             }
-            if (a === "CLEAR") { U.edit(() => { cut(b, true); }); ed.block = null; }
+            if (a === "CLEAR") { blkAct(A.BLOCK_CLEAR, b); ed.block = null; }
             if (a === "MOVE" || a === "SWAP") {
+                cursorTo(b.r0, b.t0);
                 const cb = cut(b, false);
-                ed.float = Object.assign(cb, { mode: a, src: b, row: b.r0, track: b.t0 });
-                ed.row = b.r0; ed.track = b.t0; ed.block = null;
+                ed.float = Object.assign(cb, { mode: a, src: b, row: ed.row, track: ed.track });
+                ed.block = null;
                 U.toast(a === "MOVE" ? "MOVE: SEL PUTS IT DOWN" : "SWAP: SEL PUTS IT DOWN");
             }
-            if (a === "INSERT ROW" || a === "DELETE ROW") U.edit(() => {
-                const p = pat();
-                for (let t = b.t0; t <= (ed.block ? b.t1 : p.tracks - 1); t++) {
-                    const col = [];
-                    for (let r = 0; r < p.rows; r++) col.push(p.cells[r * 16 + t]);
-                    if (a === "INSERT ROW") { col.splice(ed.row, 0, null); col.pop(); } else { col.splice(ed.row, 1); col.push(null); }
-                    for (let r = 0; r < p.rows; r++) p.cells[r * 16 + t] = col[r];
-                }
-            });
+            /* (from the cursor's row, on the block's tracks or all to the right) */
+            if (a === "INSERT ROW" || a === "DELETE ROW")
+                blkAct(a === "INSERT ROW" ? A.ROW_INSERT : A.ROW_DELETE, { r0: ed.row, r1: ed.row, t0: b.t0, t1: ed.block ? b.t1 : pat().tracks - 1 });
             if (a === "TRANSPOSE") { ed.tmode = true; ed.transpose = 0; ed.tblock = b; U.toast("K1: TRANSPOSE, SEL: DONE"); }
-            if (a === "INTERPOLATE") U.edit(() => {
-                const p = pat();
-                for (let t = b.t0; t <= b.t1; t++) {
-                    const a0 = p.cells[b.r0 * 16 + t], a1 = p.cells[b.r1 * 16 + t];
-                    /* a sweep: the first and the last row hold the same command; every row between gets it */
-                    const x0 = a0 && a1 && a0.cmds.find(x => a1.cmds.some(y => y.c === x.c && C.entry(x) === C.entry(y)));
-                    if (x0) {
-                        const x1 = a1.cmds.find(y => y.c === x0.c), n = Math.max(1, b.r1 - b.r0);
-                        for (let r = b.r0 + 1; r < b.r1; r++) {
-                            const c = p.cells[r * 16 + t] || M.newCell(null, null, null), k = c.cmds.findIndex(y => y.c === x0.c);
-                            const x = { c: x0.c, v: Math.round(x0.v + (x1.v - x0.v) * (r - b.r0) / n) };
-                            if (k >= 0) c.cmds[k] = x; else if (c.cmds.length < 4) c.cmds.push(x);
-                            p.cells[r * 16 + t] = c;
-                        }
-                        continue;
-                    }
-                    const v0 = a0 && a0.vol != null ? a0.vol : 0x7F, v1 = a1 && a1.vol != null ? a1.vol : 0x7F;
-                    for (let r = b.r0; r <= b.r1; r++) {
-                        const c = p.cells[r * 16 + t];
-                        if (c && c.note != null && c.note !== M.OFF) c.vol = Math.round(v0 + (v1 - v0) * (r - b.r0) / Math.max(1, b.r1 - b.r0));
-                    }
-                }
-            });
+            if (a === "INTERPOLATE") blkAct(A.BLOCK_INTERPOLATE, b);
         });
     }
-    function dropFloat() {
-        const fl = ed.float, s = fl.src;
-        U.edit(() => {
+    function interpolate(b) {
+        return cellsEdit(() => {
+            const p = pat();
+            for (let t = b.t0; t <= b.t1; t++) {
+                const a0 = p.cells[b.r0 * 16 + t], a1 = p.cells[b.r1 * 16 + t];
+                /* a sweep: the first and the last row hold the same command; every row between gets it */
+                const x0 = a0 && a1 && a0.cmds.find(x => a1.cmds.some(y => y.c === x.c && C.entry(x) === C.entry(y)));
+                if (x0) {
+                    const x1 = a1.cmds.find(y => y.c === x0.c), n = Math.max(1, b.r1 - b.r0);
+                    for (let r = b.r0 + 1; r < b.r1; r++) {
+                        const c = p.cells[r * 16 + t] || M.newCell(null, null, null), k = c.cmds.findIndex(y => y.c === x0.c);
+                        const x = { c: x0.c, v: Math.round(x0.v + (x1.v - x0.v) * (r - b.r0) / n) };
+                        if (k >= 0) c.cmds[k] = x; else if (c.cmds.length < 4) c.cmds.push(x);
+                        p.cells[r * 16 + t] = c;
+                    }
+                    continue;
+                }
+                const v0 = a0 && a0.vol != null ? a0.vol : 0x7F, v1 = a1 && a1.vol != null ? a1.vol : 0x7F;
+                for (let r = b.r0; r <= b.r1; r++) {
+                    const c = p.cells[r * 16 + t];
+                    if (c && c.note != null && c.note !== M.OFF) c.vol = Math.round(v0 + (v1 - v0) * (r - b.r0) / Math.max(1, b.r1 - b.r0));
+                }
+            }
+        });
+    }
+    /* a floating block put down (fl: its cells, mode, src, row, track) */
+    function dropFloat(fl) {
+        const s = fl.src;
+        return cellsEdit(() => {
             const dest = cut({ r0: fl.row, r1: fl.row + fl.rows - 1, t0: fl.track, t1: fl.track + fl.tracks - 1 }, false);
             if (fl.mode === "MOVE") cut(s, true);
             else paste(dest, s.r0, s.t0, false);
             paste(fl, fl.row, fl.track, false);
         });
-        ed.float = null;
     }
     function transpose(d) {
-        const b = ed.tblock, p = pat();
-        U.edit(() => {
-            for (let r = b.r0; r <= b.r1; r++) for (let t = b.t0; t <= b.t1; t++) {
-                const c = p.cells[r * 16 + t];
-                if (c && c.note != null && c.note !== M.OFF) c.note = U.clamp(c.note + d, 12, 127);
-            }
-        });
+        if (blkAct(A.BLOCK_TRANSPOSE, ed.tblock, d) !== A.OK) return;
         ed.transpose += d;
         U.showKnob("TRANSPOSE", M.sgn(ed.transpose, 2));
     }
@@ -493,13 +542,8 @@
             return k;
         };
         const resize = (tracks, rows) => {
-            const k = drops(tracks, rows);
-            const go = () => U.edit(() => {
-                const cells = new Array(rows * 16).fill(null);
-                for (let r = 0; r < Math.min(rows, p.rows); r++) for (let t = 0; t < Math.min(tracks, p.tracks); t++) cells[r * 16 + t] = p.cells[r * 16 + t];
-                p.cells = cells; p.rows = rows; p.tracks = tracks;
-                clampCursor();
-            });
+            const k = drops(tracks, rows);              /* (a FIELD_SET of the one that changed) */
+            const go = () => A.field(A.REC.PATTERN, 0xFF, 0, tracks !== p.tracks ? 0 : 1, tracks !== p.tracks ? tracks : rows);
             if (k) U.ask(["THIS DROPS " + k + " CELL" + (k === 1 ? "" : "S"), "MAKE THE PATTERN SMALLER?"], ["YES", "NO"], a => { if (a === "YES") go(); });
             else go();
         };
@@ -507,7 +551,7 @@
         U.props(own() ? "PATTERN PROPERTIES" : "PATTERN " + M.hex(p.n) + " PROPERTIES", [
             { name: "TRACKS", get: () => String(p.tracks), change: (d) => resize(U.clamp(p.tracks + d, 1, 16), p.rows) },
             { name: "ROWS", get: () => String(p.rows), change: (d, c) => resize(p.tracks, U.clamp(p.rows + d * (c ? 16 : 1), 1, M.PAT_ROWS_MAX)) },
-            { name: "EDIT STEP", get: () => String(p.step), change: d => U.edit(() => { p.step = U.clamp(p.step + d, 0, 16); }) },
+            { name: "EDIT STEP", get: () => String(p.step), change: d => A.field(A.REC.PATTERN, 0xFF, 0, 2, U.clamp(p.step + d, 0, 16)) },
             !own() && { name: "USED BY", get: () => { const n = M.songsUsing(p.n); return n + (n === 1 ? " SONG" : " SONGS") + (U.isFusion(p.n) ? ", FUSION" : ""); }, fixed: true },
         ].filter(Boolean), B.GLO);
     }
@@ -576,9 +620,14 @@
         const line = ed.slot === 0 ? L_VOL : L_CMD + ed.slot - 1;
         ed.nf = { line, want: line, part: 0, cells: false };
         ed.bl = null;
+        ed.nfChanged = false;
+        ed.noteEd = true;
+        A.act(A.EDIT_BEGIN, [A.AE.NOTE_EDITOR, 0]);     /* the mode's copy: HOME puts back what it changed */
         nfClamp();
     }
-    function nfClose() {                                /* the grid's K1 follows the line left on */
+    function nfClose(keep) {                            /* the grid's K1 follows the line left on */
+        A.act(A.EDIT_END, [A.AE.NOTE_EDITOR, !keep && ed.nfChanged ? 0 : 1]);   /* (HOME: every cell changed since EDIT as
+                                                         * it was) */
         if (ed.bl) ed.bl = null;                         /* (the block stays marked; its lines are not the grid's slots) */
         else if (ed.nf.line === L_VOL) ed.slot = 0;
         else if (ed.nf.line >= L_CMD) ed.slot = ed.nf.line - L_CMD + 1;
@@ -657,9 +706,8 @@
     function nfMove(e, s) {
         const p = pat();
         if (ed.nf.cells) {                              /* SEL tapped: the rows and tracks */
-            if (e === E.SELECT) ed.row = U.clamp(ed.row + s, 0, p.rows - 1);
-            else ed.track = U.clamp(ed.track + Math.sign(s), 0, p.tracks - 1);
-            scrollX();
+            if (e === E.SELECT) cursorTo(U.clamp(ed.row + s, 0, p.rows - 1), ed.track);
+            else cursorTo(ed.row, U.clamp(ed.track + Math.sign(s), 0, p.tracks - 1));
             ed.nf.line = ed.nf.want;
             nfClamp();
         } else if (e === E.SELECT) { ed.nf.line += s; nfClamp(); ed.nf.want = ed.nf.line; }
@@ -705,8 +753,8 @@
     const BL_MAX = 12;                                   /* (the command lines a block lists, at most) */
     const noted = c => c && c.note != null && c.note !== M.OFF;
     const cval = x => entryOf(x).digits === 1 ? x.v & 15 : x.v;
-    /* a command's line: its code, with its engine (a parameter) or its sub-command (E, X) */
-    const lkey = (x, engine) => x.c + ":" + (C.group(x.c) === "PARAM" ? engine : x.c === 0x0E || x.c === 0x21 ? x.v >> 4 : "");
+    /* a command's line: its code, with its engine (a parameter) or its sub-command (E, X); BLOCK_SET's key */
+    const lkey = (x, engine) => (x.c << 8 | (C.group(x.c) === "PARAM" ? 0x80 | engNum(engine) : x.c === 0x0E || x.c === 0x21 ? x.v >> 4 : 0)) & 0xFFFF;
     const cmdAt = (c, k, engine) => c.cmds.findIndex(x => lkey(x, engine) === k);
     const blTracks = () => Math.min(ed.bl.t1, pat().tracks - 1);
     /* the block read rows down, tracks across: what each line shows */
@@ -775,80 +823,97 @@
         } else i = U.clamp(i + d, 0, ks.length - 1);
         return ks[i];
     }
-    /* a block's change, as one edit: each cell of the block made by op */
-    function blkDo(op) {
-        const p = pat(), b = ed.bl, cells = [];
+    /* a block's change, as one edit: each cell of block b made by op (its cells left out counted); -1 the edit memory full */
+    function blkDo(b, op) {
+        const p = pat(), cells = [];
         let out = 0;
         for (let r = b.r0; r <= b.r1; r++)
-            for (let t = b.t0; t <= blTracks(); t++) {
+            for (let t = b.t0; t <= Math.min(b.t1, p.tracks - 1); t++) {
                 const old = cellAt(r, t);
                 if (!old) continue;
                 const c = M.copyCell(old), engine = engineAt(r, t);
                 out += op(c, engine) || 0;
                 cells.push([r * 16 + t, M.cellEmpty(c) ? null : c]);
             }
-        if (!U.edit(() => { for (const [i, c] of cells) p.cells[i] = c; })) return;
-        if (out) U.toast("CELLS LEFT OUT: " + out);
+        return cellsEdit(() => { for (const [i, c] of cells) p.cells[i] = c; }) ? out : -1;
+    }
+    /* BLOCK_SET's ops (the FM-1's numbers): a note shifted / set, the instrument set (-1: as the track), a volume shifted /
+     * set (past 7F: none), a command line's value shifted / set, what a line is (none removes it), a new command in the
+     * cells with a note */
+    const BO = { NOTE: 0, NSET: 1, INS: 2, VOL: 3, VSET: 4, VAL: 5, CSET: 6, KIND: 7, NEW: 8 };
+    function blkOp(op, v, k, q, eng, c, e) {
+        const par = q.c != null && C.group(q.c) === "PARAM";
+        switch (op) {
+        case BO.NOTE: if (noted(c)) c.note += v; return 0;
+        case BO.NSET: if (noted(c)) c.note = v; return 0;
+        case BO.INS: if (noted(c)) c.inst = v < 0 ? null : v; return 0;
+        case BO.VOL: if (c.vol != null) c.vol += v; return 0;
+        case BO.VSET: if (noted(c) || c.vol != null) c.vol = v > 0x7F ? null : v; return 0;
+        case BO.VAL: case BO.CSET: {
+            const j = cmdAt(c, k, e);
+            if (j < 0) return 0;
+            const x = c.cmds[j], [a, z] = vlim(x, e), w = U.clamp(op === BO.VAL ? cval(x) + v : v, a, z);
+            x.v = entryOf(x).digits === 1 ? (x.v & 0xF0) | w : w;
+            return 0;
+        }
+        case BO.KIND: {
+            const j = cmdAt(c, k, e);
+            if (j < 0) return 0;
+            if (q.c == null) { c.cmds.splice(j, 1); return 0; }
+            if (par && e !== eng) return 0;             /* (a parameter: its engine's cells only) */
+            const nx = freshOf(q, e), o = cmdAt(c, lkey(nx, e), e);
+            if (o >= 0 && o !== j) return 1;
+            c.cmds[j] = nx;
+            return 0;
+        }
+        default: {                                      /* (NEW) */
+            if (!noted(c) || (par && e !== eng)) return 0;
+            const nx = freshOf(q, e);
+            if (cmdAt(c, lkey(nx, e), e) >= 0 || c.cmds.length >= 4) return 1;   /* (holding it already, or full) */
+            c.cmds.push(nx);
+            return 0;
+        }
+        }
+    }
+    /* BLOCK_SET on the note editor's block: the block, the op, v (3 B), the line's key, the kind it becomes (its code 2 B,
+     * sub-command, group), its engine */
+    function blkSet(op, v, k = 0, q = null, eng = null) {
+        const a = blkPut(Object.assign({}, ed.bl, { t1: blTracks() }), op, v), qc = q && q.c != null ? q.c : -1;
+        a.push(v >> 8 & 255, v >> 16 & 255, k & 255, k >> 8 & 255, qc & 255, qc >> 8 & 255,
+               q && q.sub != null ? q.sub & 255 : 255, q ? q.g & 255 : 0, engNum(eng));
+        A.act(A.BLOCK_SET, a);
     }
     /* a value line turned: K1 / K2 shift (shift) every value by d, stopping where the first meets lo or hi; K3 / K4
      * (set), or one value held, set them all (put): the first turn to the highest (up) or the lowest (down), then on by
      * d. none: where a line with no value starts (VOLUME past 7F: as the instrument, none removing them) */
-    function blkValue(shift, put, n, vlo, vhi, d, set, lo, hi, none) {
+    function blkValue(op, sop, n, vlo, vhi, d, set, lo, hi, none, k = 0) {
         if (!set && n && vlo !== vhi) {
             const v = U.clamp(d, lo - vlo, hi - vhi);
             if (!v) { U.toast(d > 0 ? "AT THE TOP" : "AT THE BOTTOM"); return; }
-            blkDo((c, e) => shift(c, e, v));
+            blkSet(op, v, k);
             return;
         }
         if (!n && none + d > hi) return;                 /* (nothing there, nothing to remove) */
-        const v = U.clamp(!n ? none + d : vlo !== vhi ? (d > 0 ? vhi : vlo) : vlo + d, lo, none > hi ? none : hi);
-        blkDo((c, e) => put(c, e, v));
+        blkSet(sop, U.clamp(!n ? none + d : vlo !== vhi ? (d > 0 ? vhi : vlo) : vlo + d, lo, none > hi ? none : hi), k);
     }
     function blkKnob(s, big, set) {
         const st = bscan(), L = blkLine(st), l = ed.nf.line, engine = engineAt(ed.row, ed.track);
         if (l === L_NOTE) {
-            if (st.notes) blkValue((c, e, v) => { if (noted(c)) c.note += v; }, (c, e, v) => { if (noted(c)) c.note = v; },
-                                   st.notes, st.nLo, st.nHi, s * (big ? 12 : 1), set, 12, 127, 127);
+            if (st.notes) blkValue(BO.NOTE, BO.NSET, st.notes, st.nLo, st.nHi, s * (big ? 12 : 1), set, 12, 127, 127);
         } else if (l === L_INST) {                      /* K3 / K4 as K1 / K2: an instrument has no order to keep */
             if (!st.notes) return;
             const v = instStep(st.ins, s, big);
-            blkDo(c => { if (noted(c)) c.inst = v; });
+            blkSet(BO.INS, v == null ? -1 : v);
         } else if (l === L_VOL) {
-            blkValue((c, e, v) => { if (c.vol != null) c.vol += v; },
-                     (c, e, v) => { if (noted(c) || c.vol != null) c.vol = v > 0x7F ? null : v; },
-                     st.vols, st.vLo, st.vHi, s * (big ? 16 : 1), set, 0, 0x7F, 0x80);
+            blkValue(BO.VOL, BO.VSET, st.vols, st.vLo, st.vHi, s * (big ? 16 : 1), set, 0, 0x7F, 0x80);
         } else if (L && ed.nf.part) {                    /* a command's value; which effect (AN EFFECT ON / OFF) a choice */
             const [lo, hi] = vlim(L.x, L.engine);
-            const val = (c, e, v, add) => {
-                const j = cmdAt(c, L.k, e);
-                if (j < 0) return;
-                const x = c.cmds[j], [a, z] = vlim(x, e), w = U.clamp(add ? cval(x) + v : v, a, z);
-                x.v = entryOf(x).digits === 1 ? (x.v & 0xF0) | w : w;
-            };
-            blkValue((c, e, v) => val(c, e, v, true), (c, e, v) => val(c, e, v, false), L.n, L.lo, L.hi, s * (big ? 16 : 1),
-                     set || L.x.c === 0xAE || L.x.c === 0xAF, lo, hi, hi);
+            blkValue(BO.VAL, BO.CSET, L.n, L.lo, L.hi, s * (big ? 16 : 1), set || L.x.c === 0xAE || L.x.c === 0xAF, lo, hi, hi, L.k);
         } else {                                         /* what a line is, or + COMMAND: a new one in the cells with a note */
             const eng = L && C.group(L.x.c) === "PARAM" ? L.engine : engine;
             const q = kindTurn(eng, L ? L.x : null, s, big);
             if (L ? sameKind(q, L.x) : q.c == null) return;
-            const par = q.c != null && C.group(q.c) === "PARAM";
-            if (L) blkDo((c, e) => {
-                const j = cmdAt(c, L.k, e);
-                if (j < 0) return 0;
-                if (q.c == null) { c.cmds.splice(j, 1); return 0; }
-                if (par && e !== eng) return 0;          /* (a parameter: its engine's cells only) */
-                const nx = freshOf(q, e), o = cmdAt(c, lkey(nx, e), e);
-                if (o >= 0 && o !== j) return 1;
-                c.cmds[j] = nx;
-                return 0;
-            });
-            else blkDo((c, e) => {                       /* into the cells with a note */
-                if (!noted(c) || (par && e !== eng)) return 0;
-                const nx = freshOf(q, e);
-                if (cmdAt(c, lkey(nx, e), e) >= 0 || c.cmds.length >= 4) return 1;   /* (holding it already, or full) */
-                c.cmds.push(nx);
-                return 0;
-            });
+            blkSet(L ? BO.KIND : BO.NEW, 0, L ? L.k : 0, q, eng);
             if (q.c != null) {                           /* the cursor onto the line it made */
                 const k = lkey(freshOf(q, eng), eng), i = bscan().l.findIndex(x => x.k === k);
                 if (i >= 0) ed.nf.line = ed.nf.want = L_CMD + i;
@@ -861,7 +926,7 @@
         const st = bscan();
         if (!st.notes) return;
         const v = U.clamp(m - st.nFirst, 12 - st.nLo, 127 - st.nHi);
-        if (v) blkDo(c => { if (noted(c)) c.note += v; });
+        if (v) blkSet(BO.NOTE, v);
     }
     function span(lo, hi, hex) {
         const f = v => hex === 1 ? v.toString(16).toUpperCase() : hex ? M.hex(v) : M.noteName(v);
@@ -947,7 +1012,8 @@
         leave() {
             stopRecording();
             if (ed.arp) { ed.arp = false; P.preview(false); }
-            ed.noteEd = false; ed.sess = null; ed.marking = false; ed.armed = false;
+            if (ed.noteEd) nfClose(true);
+            ed.marking = false; ed.armed = false;
         },
         reverted() { clampCursor(); },
         page() {
@@ -973,11 +1039,12 @@
             if (ed.marking && (e === E.SELECT || e === E.ALGORITHM)) return scr.mark(e, s);     /* after SEL, MARK */
             if (e === E.SELECT || e === E.ALGORITHM) {
                 ed.block = null; ed.anchor = null;
-                const p = pat();
-                if (e === E.SELECT) ed.row = U.clamp(ed.row + s * (coarse ? 16 : 1), 0, p.rows - 1);
-                else ed.track = U.clamp(ed.track + Math.sign(s), 0, p.tracks - 1);
-                scrollX();
+                const p = pat(), cu = [0, 0];
+                if (e === E.SELECT) cu[0] = (U.clamp(ed.row + s * (coarse ? 16 : 1), 0, p.rows - 1) - ed.row) & 255;
+                else cu[1] = (U.clamp(ed.track + Math.sign(s), 0, p.tracks - 1) - ed.track) & 255;
+                A.act(A.CURSOR, cu);
                 if (ed.float) { ed.float.row = ed.row; ed.float.track = ed.track; }
+                clampSlot();
                 return;
             }
             cellKnob(e, s, coarse);
@@ -986,9 +1053,8 @@
             if (ed.noteEd) return;                           /* no blocks in the note editor */
             if (!ed.anchor) ed.anchor = { row: ed.row, track: ed.track };
             const p = pat();
-            if (e === E.SELECT) ed.row = U.clamp(ed.row + s, 0, p.rows - 1);
-            else ed.track = U.clamp(ed.track + Math.sign(s), 0, p.tracks - 1);
-            scrollX();
+            if (e === E.SELECT) cursorTo(U.clamp(ed.row + s, 0, p.rows - 1), ed.track);
+            else cursorTo(ed.row, U.clamp(ed.track + Math.sign(s), 0, p.tracks - 1));
             ed.block = blockOf(ed.anchor);
         },
         tap(b) {
@@ -999,14 +1065,10 @@
                 return true;
             }
             if (b === B.EDIT) {
-                if (ed.noteEd) { nfClose(); ed.sess = null; return true; }                 /* keeping the changes */
-                /* the note editor's session (specs/ui/controls.md): HOME puts back the pattern's cells
+                if (ed.noteEd) { nfClose(true); return true; }                             /* keeping the changes */
+                /* the note editor's session (specs/ui/controls.md, EDIT_BEGIN): HOME puts back the pattern's cells
                  * as they were */
-                const n = U.pattern;
-                ed.noteEd = true;
                 nfOpen();
-                ed.sess = U.session();
-                ed.sess.add("cells", () => M.pattern(n) && M.pattern(n).cells, v => { if (M.pattern(n)) M.pattern(n).cells = v; });
                 if (ed.block && (ed.block.r0 !== ed.block.r1 || ed.block.t0 !== ed.block.t1)) {   /* a block of two cells or more: all of them */
                     ed.bl = Object.assign({}, ed.block);
                     ed.marking = false;
@@ -1016,8 +1078,8 @@
                 return true;
             }
             if (b === B.GLO) { patternProps(); return true; }
-            if (b === B.ENV) {
-                U.patternList("PATTERNS", U.pattern, n => U.ownAsk(() => goTo(n)));     /* (its own pattern's warning first) */
+            if (b === B.ENV) {                               /* (its own pattern's warning first) */
+                U.patternList("PATTERNS", U.pattern, n => U.ownAsk(() => A.act(A.PATTERN_OPEN, [n, 0, ed.track])));
                 return true;
             }
             if (b === B.SEL && ed.bl) return true;           /* (the block is what is edited) */
@@ -1028,8 +1090,7 @@
             }
             if (b === B.SEL) { blockMenu(); return true; }
             if (b === B.LFO && ed.bl) {                      /* the block cleared, the note editor open on it */
-                const p = pat(), bk = ed.bl;
-                U.edit(() => { for (let r = bk.r0; r <= bk.r1; r++) for (let t = bk.t0; t <= blTracks(); t++) p.cells[r * 16 + t] = null; });
+                blkAct(A.BLOCK_CLEAR, Object.assign({}, ed.bl, { t1: blTracks() }));
                 nfClamp();
                 return true;
             }
@@ -1061,15 +1122,14 @@
         rec() {
             if (ed.armed) { ed.armed = false; U.toast("TAKE CANCELLED"); return; }
             if (P.take || P.countingIn()) { stopRecording(); return; }
-            ed.rec = !ed.rec;
-            if (ed.rec) {                               /* (the EDITOR's loop plays on: the keys write step by step) */
-                if (P.playing && P.what === "song") { P.pause(); U.toast("SONG PAUSED: WRITING"); }
-                else U.toast("REC ON: KEYS WRITE");
-            } else U.toast("REC OFF: KEYS PLAY");
+            A.act(A.EDITOR_REC, [ed.rec ? 0 : 1]);
         },
         playDown() {
-            if (!ed.rec) {
-                return false;
+            if (!ed.rec) {                               /* the shown pattern loops from the cursor's row (a song playing it
+                                                          * hands over on the same row); its loop playing: paused */
+                const on = P.playing && P.what === "loop" && P.loopPattern() === U.pattern;
+                if (on) A.act(A.PAUSE, [A.AT.EDITOR]); else A.act(A.PLAY, [A.AT.EDITOR, 0, 0, 4]);
+                return "done";
             }
             if (ed.armed) { ed.armed = false; U.toast("TAKE CANCELLED"); return "done"; }
             if (P.take || P.countingIn()) { stopRecording(); return "done"; }
@@ -1113,7 +1173,7 @@
             if (ed.armed) { ed.armed = false; U.toast("TAKE CANCELLED"); return true; }
             if (ed.float) { ed.float = null; U.toast("CANCELLED"); return true; }
             if (ed.tmode) { ed.tmode = false; return true; }
-            if (ed.noteEd) { ed.sess.drop(); nfClose(); ed.sess = null; return true; }    /* HOME: dropping them */
+            if (ed.noteEd) { nfClose(false); return true; }  /* HOME: dropping them */
             if (ed.block) { ed.block = null; ed.anchor = null; ed.marking = false; return true; }
             return false;
         },
@@ -1138,4 +1198,174 @@
         },
     };
     U.register(scr);
+
+    /* ---------------------------------------------------------------- the actions --- */
+    /* PATTERN_OPEN, _EMPTY, _LOAD, _STORE: a pattern into the EDITOR (anywhere: shown when it is next), the cursor where it
+     * was put (STORE: kept) */
+    function patAct(id, p) {
+        let row = 0, track = 0;
+        if (id === A.PATTERN_OPEN || id === A.PATTERN_LOAD) { row = p[1]; track = p[2]; }   /* (EMPTY, STORE: 2 B) */
+        if (id === A.PATTERN_OPEN) {
+            if (p[0] > 0xFD || !M.pattern(p[0])) return A.NOTMET;
+            goTo(p[0]);
+        } else if (id === A.PATTERN_EMPTY) {
+            U.ownEmpty();                               /* (8 x 64 again, whatever its size was) */
+            goTo(M.EDITOR_PATTERN);
+            row = p[0]; track = p[1];
+        } else if (id === A.PATTERN_LOAD) {
+            const n = p[0];
+            if (n > 0xFD || !M.pattern(n)) return A.NOTMET;
+            if (!U.edit(() => { const c = structuredClone(M.pattern(n)); c.n = M.EDITOR_PATTERN; delete c.rom; c.builtin = true;
+                                M.state.patterns[M.EDITOR_PATTERN] = c; })) return A.FULL;
+            goTo(M.EDITOR_PATTERN);
+            U.toast("PATTERN " + M.hex(n) + " LOADED");
+        } else {                                        /* STORE: number, 1 NEW (it comes out under that number) */
+            pat();
+            const from = U.pattern, to = p[0];
+            row = ed.row; track = ed.track;
+            if (to > M.USER_LAST || to === from || (p[1] && M.freePattern() !== to)) return A.NOTMET;
+            if (!U.edit(() => { const c = structuredClone(M.pattern(from)); c.n = to; delete c.rom; delete c.builtin; M.state.patterns[to] = c; }))
+                return A.FULL;
+            if (from === M.EDITOR_PATTERN) U.ownEmpty();   /* (its notes moved into the numbered one) */
+            goTo(to);
+            U.toast("STORED IN PATTERN " + M.hex(to));
+        }
+        ed.row = row; ed.track = track;
+        clampCursor();
+        clampSlot();
+        return A.OK;
+    }
+    /* the block actions: block (its corner from the cursor, its size) within the pattern */
+    function blockAct(id, p) {
+        const b = blkOf(p);
+        if (!b) return A.NOTMET;
+        let ok = true;
+        switch (id) {
+        case A.BLOCK_COPY: case A.BLOCK_CUT:
+            if (packedBytes(b) > 2048) { clip = null; return A.NOTMET; }
+            clip = cut(b, false);
+            if (id === A.BLOCK_COPY) return A.OK;
+            ok = cellsEdit(() => { cut(b, true); });
+            break;
+        case A.BLOCK_CLEAR: ok = cellsEdit(() => { cut(b, true); }); break;
+        case A.BLOCK_PASTE: case A.BLOCK_PASTE_MIX:
+            if (!clip) return A.NOTMET;
+            ok = cellsEdit(() => paste(clip, b.r0, b.t0, id === A.BLOCK_PASTE_MIX));
+            break;
+        case A.BLOCK_MOVE: case A.BLOCK_SWAP:           /* x, y: the rows and tracks it moves */
+            ed.float = null;
+            ok = dropFloat(Object.assign(cut(b, false), { mode: id === A.BLOCK_SWAP ? "SWAP" : "MOVE", src: b, row: b.r0 + sb(p[4]),
+                                                          track: b.t0 + sb(p[5]) }));
+            break;
+        case A.BLOCK_TRANSPOSE: {                       /* x: the semitones */
+            const d = sb(p[4]), q = pat();
+            ok = cellsEdit(() => {
+                for (let r = b.r0; r <= b.r1; r++) for (let t = b.t0; t <= b.t1; t++) {
+                    const c = q.cells[r * 16 + t];
+                    if (c && c.note != null && c.note !== M.OFF) c.note = U.clamp(c.note + d, 12, 127);
+                }
+            });
+            break;
+        }
+        case A.BLOCK_INTERPOLATE: if (b.r1 <= b.r0) return A.NOTMET; ok = interpolate(b); break;
+        case A.ROW_INSERT: case A.ROW_DELETE: {         /* (from the block's first row down, on its tracks) */
+            const q = pat();
+            ok = cellsEdit(() => {
+                for (let t = b.t0; t <= b.t1; t++) {
+                    const col = [];
+                    for (let r = 0; r < q.rows; r++) col.push(q.cells[r * 16 + t]);
+                    if (id === A.ROW_INSERT) { col.splice(b.r0, 0, null); col.pop(); } else { col.splice(b.r0, 1); col.push(null); }
+                    for (let r = 0; r < q.rows; r++) q.cells[r * 16 + t] = col[r];
+                }
+            });
+            break;
+        }
+        default: {                                      /* BLOCK_SET: the note editor's line on a block */
+            const op = p[4], v = (p[5] | p[6] << 8 | p[7] << 16) << 8 >> 8, k = p[8] | p[9] << 8, qc = (p[10] | p[11] << 8) << 16 >> 16;
+            const q = { c: qc < 0 ? null : qc, sub: p[12] === 255 ? null : p[12], g: p[13] }, eng = ENG[p[14]] || null;
+            const out = blkDo(b, (c, e) => blkOp(op, v, k, q, eng, c, e));
+            ok = out >= 0;
+            if (out > 0) U.toast("CELLS LEFT OUT: " + out);
+        }
+        }
+        if (!ok) return A.FULL;
+        if (ed.noteEd) ed.nfChanged = true;
+        clampSlot();
+        return A.OK;
+    }
+    function recDo(on) {                                /* EDITOR_REC */
+        if (!ed.rec === !on) return A.SKIP;
+        if (P.take || P.countingIn() || ed.armed) return A.NOTMET;
+        ed.rec = !!on;
+        if (ed.rec) {                                   /* (the EDITOR's loop plays on: the keys write step by step) */
+            if (P.playing && P.what === "song") { P.pause(); U.toast("SONG PAUSED: WRITING"); }
+            else U.toast("REC ON: KEYS WRITE");
+        } else U.toast("REC OFF: KEYS PLAY");
+        return A.OK;
+    }
+    /* the EDITOR's actions, on the pattern it is on, at its cursor: (E) the EDITOR open */
+    A.on.editor = (id, p) => {
+        if (id >= A.PATTERN_OPEN && id <= A.PATTERN_STORE) return patAct(id, p);
+        if (!here()) return A.NOTMET;
+        if (id >= A.BLOCK_COPY && id <= A.BLOCK_SET) return blockAct(id, p);
+        const q = pat();
+        switch (id) {
+        case A.CELL_SET: {                              /* ± rows, ± tracks, the cell (cellPack's) */
+            const r = ed.row + sb(p[0]), t = ed.track + sb(p[1]);
+            if (r < 0 || r >= q.rows || t < 0 || t >= q.tracks) return A.NOTMET;
+            if (cellPack(cellAt(r, t)).every((x, i) => x === p[2 + i])) return A.SKIP;
+            return putRaw(r, t, cellOf(p, 2)) ? A.OK : A.FULL;
+        }
+        case A.TAKE_CELL_INSTRUMENT: return takeInstDo();
+        case A.EDITOR_REC: return recDo(p[0]);
+        case A.PLAY: {                                  /* its pattern looped from ± rows of the cursor; p[3] bit 2: a song
+                                                         * playing it hands over on its row (the next one the song plays) */
+            let r = ed.row + sb(p[1]);
+            if (P.playing && P.what === "loop" && P.loopPattern() === U.pattern) return A.SKIP;
+            if (p[3] & 4 && P.playing && P.what === "song" && P.playingPattern() === U.pattern) { const h = P.at(); r = h ? (h.row + 1) % q.rows : 0; }
+            if (r < 0 || r >= q.rows) return A.NOTMET;
+            P.playLoop(U.pattern, r);
+            return A.OK;
+        }
+        case A.CURSOR: {                                /* ± rows, ± tracks */
+            const r = ed.row + sb(p[0]), t = ed.track + sb(p[1]);
+            if (r < 0 || r >= q.rows || t < 0 || t >= q.tracks) return A.NOTMET;
+            if (!p[0] && !p[1]) return A.SKIP;
+            ed.row = r; ed.track = t;
+            scrollX();
+            clampSlot();
+            return A.OK;
+        }
+        case A.WRITE_NOTE:                              /* note, volume (0xFF: none): the current instrument */
+            return putRaw(ed.row, ed.track, write(ed.row, ed.track, p[0], p[1] > 127 ? null : p[1])) ? A.OK : A.FULL;
+        }
+        return A.NOTMET;
+    };
+    /* EDIT_BEGIN / EDIT_END of the note editor: {1, 0}, {1, kept} */
+    A.edit[A.AE.NOTE_EDITOR] = (id, p) => {
+        if (id === A.EDIT_BEGIN) {
+            if (!nsess) nsess = U.session();
+            sessKeep();
+            return A.OK;
+        }
+        if (!p[1] && nsess) nsess.drop();
+        nsess = null;
+        return A.OK;
+    };
+    /* FIELD_SET of a pattern (number FF: the EDITOR's, whichever it is on; item 0): field 0 TRACKS, 1 ROWS, 2 EDIT STEP */
+    A.fields[A.REC.PATTERN] = (num, item, f, v) => {
+        const MAX = [16, M.PAT_ROWS_MAX, 16];
+        if (!here() || (num !== 0xFF && num !== U.pattern) || item || f > 2 || v < (f < 2 ? 1 : 0) || v > MAX[f]) return A.NOTMET;
+        const p = pat(), n = [p.tracks, p.rows, p.step];
+        if (n[f] === v) return A.SKIP;
+        n[f] = v;
+        if (!cellsEdit(() => {                          /* (no track rewritten: only the size) */
+            const cells = new Array(n[1] * 16).fill(null);
+            for (let r = 0; r < Math.min(n[1], p.rows); r++) for (let t = 0; t < Math.min(n[0], p.tracks); t++) cells[r * 16 + t] = p.cells[r * 16 + t];
+            p.cells = cells; p.tracks = n[0]; p.rows = n[1]; p.step = n[2];
+        })) return A.FULL;
+        clampCursor();
+        clampSlot();
+        return A.OK;
+    };
 })();

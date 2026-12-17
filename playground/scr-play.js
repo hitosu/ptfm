@@ -30,14 +30,14 @@
      * the one turned last (K4 at first). The words as DJ's: `K4 TEMPO 124.0 BPM -3.2%`, `K3 VOLUME -6 DB` */
     let lastK = "K4";
     const own10 = sg => Math.floor((Math.floor(sg.tempo * 2400 / ((sg.ticks || 6) * (sg.rpb || 4))) + 5) / 10);
-    function setSpeed(sg, share) {
-        P.setSpeed(share);
+    function setSpeed(sg, q) {                           /* SONG_SPEED: the share x 65536, 3 B */
+        if (PTFM.act.act(PTFM.act.SONG_SPEED, [q & 255, q >> 8 & 255, q >> 16 & 255])) return;
         lastK = "K4";
         const own = own10(sg), now = Math.floor((own * P.speed() * 65536 + 32768) / 65536), c = Math.trunc((now - own) * 1000 / own);
         U.showKnob("K4 TEMPO", Math.floor(now / 10) + "." + now % 10 + " BPM " + (c < 0 ? "-" : "+") + Math.floor(Math.abs(c) / 10) + "." + Math.abs(c) % 10 + "%");
     }
-    function setVolume(db) {
-        P.setVolume(db);
+    function setVolume(db) {                             /* SONG_VOLUME: dB, signed (-25 OFF) */
+        if (PTFM.act.act(PTFM.act.SONG_VOLUME, [db & 255])) return;
         lastK = "K3";
         const v = P.volume();
         U.showKnob("K3 VOLUME", v <= -25 ? "OFF" : (v > 0 ? "+" : "") + v + " DB");
@@ -72,7 +72,7 @@
                 if (!w || w.pos < 0 || !own) return;         /* (not the EDITOR's pattern loop) */
                 const [lo, hi] = M.tempoRange(sg);
                 const now = U.clamp(Math.floor((own * P.speed() * 65536 + 32768) / 65536) + s * (coarse ? 100 : 10), Math.round(lo * 10), Math.round(hi * 10));
-                setSpeed(sg, Math.floor(now * 65536 / own) / 65536);
+                setSpeed(sg, Math.floor(now * 65536 / own));
                 return;
             }
             if (e === E.K3) {                                /* the songs' volume: a dB a click (SEL held: 6) */
@@ -80,10 +80,14 @@
                 setVolume(U.clamp(P.volume() + s * (coarse ? 6 : 1), -25, 6));
                 return;
             }
-            if (e === E.SELECT) P.step(Math.sign(s));
-            else if (e === E.K1) {                           /* another position: playing, when the row ends */
-                const r = P.skip(Math.sign(s)), sg = r && M.state.songs[r.song];
-                if (sg) U.showKnob("K1 POSITION", M.of(r.pos, sg.order.length, 2) + " PATTERN " + M.hex(sg.order[r.pos]));
+            if (e === E.SELECT) PTFM.act.act(PTFM.act.SONG_STEP, [s > 0 ? 1 : 255]);   /* a row at a time, the row holding */
+            else if (e === E.K1 && w && w.pos >= 0) {        /* another position (JUMP): playing, when the row ends */
+                const song = pbSongIndex(), sg = M.state.songs[song];
+                if (!sg || !sg.order.length) return;
+                const to = U.clamp(w.pos + Math.sign(s), 0, sg.order.length - 1);
+                if (P.playing) PTFM.act.act(PTFM.act.JUMP, [song, to]);
+                else P.skip(to - w.pos);                     /* (paused: the place PLAY resumes from, no action) */
+                U.showKnob("K1 POSITION", M.of(to, sg.order.length, 2) + " PATTERN " + M.hex(sg.order[to]));
             }
         },
         tap(b) {
@@ -97,7 +101,7 @@
                  * panel closed) */
                 U.props("PLAYBACK VIEW", [{ name: "SCROLL", get: () => U.set("PLAYBACK SCROLL"),
                     change: () => U.edit(() => { M.state.settings["PLAYBACK SCROLL"] = U.set("PLAYBACK SCROLL") === "ROWS" ? "PAGES" : "ROWS"; }) },
-                    P.held() && !pbLoops() && { name: "UNLOAD SONG", get: () => P.heldName(), edit: () => { U.close(); P.unload(); } }]
+                    P.held() && !pbLoops() && { name: "UNLOAD SONG", get: () => P.heldName(), edit: () => { U.close(); PTFM.act.act(PTFM.act.UNLOAD_SONG); } }]
                     .filter(Boolean));
                 return true;
             }
@@ -110,7 +114,7 @@
             }
             if (b === B.LFO) {                               /* the knob turned last back: the volume 0 dB, the speed 100 % */
                 const w = pbWhere(), sg = pbSong();
-                if (w && w.pos >= 0 && sg) { if (lastK === "K3") setVolume(0); else setSpeed(sg, 1); }
+                if (w && w.pos >= 0 && sg) { if (lastK === "K3") setVolume(0); else setSpeed(sg, 65536); }
                 return true;
             }
             /* ENV: the songs, as STATUS' list: PLAY plays the highlighted one from its start (it becomes the
@@ -164,6 +168,13 @@
     const fx = { page: LIVE, sel: 0, kpage: 0, last: -1, move: false, gateEdit: false, sess: null, mixT: 0, mixR: 0, bypass: false,
                  held: {} };                                 /* held: GATE's step keys down while its steps are edited */
     const setup = () => PTFM.audio.fxSong().fx;
+    /* BYPASS_BEGIN / _END (act.js): what plays, its effects passed by */
+    PTFM.act.on.bypass = on => {
+        if (fx.bypass === !!on) return PTFM.act.SKIP;
+        fx.bypass = !!on;
+        PTFM.audio.fxBypass(!!on);
+        return PTFM.act.OK;
+    };
     const mixer = () => PTFM.audio.fxSong().mixer;
     /* what plays (specs/ui/screens/fx.md): the song's FX and mixer commands (# and =) set knobs,
      * switches and mixer values over its setup; a knob turned here takes over until the song's next
@@ -205,7 +216,27 @@
         return out;
     }
     const selName = () => items()[U.clamp(fx.sel, 0, items().length - 1)];
-    const fxEdit = fn => { U.edit(fn); PTFM.audio.fxNow(); };
+    /* a change of the setup FX edits as an action (act.js; fw/core/ui/scr_fx.c's fx_act): f a field of the setup (a knob's,
+     * a switch's, ROUTING), or -1 - a mixer field of the MIXER's column (the loops' NEW: the next loop's); 0 done or so
+     * already, 1 refused (button blinks), 2 the edit memory full (its question asked) */
+    const A = () => PTFM.act;
+    const recNow = () => A().recOf(PTFM.audio.fxSong());
+    const fxIndex = name => name === "SENDS" ? 9 : M.FX_ORDER.indexOf(name);
+    function fxAct(f, v, button) {
+        const s = PTFM.audio.fxSong(), [kind, num] = recNow();
+        const r = f < 0 ? A().field(kind, num, isNew(s) && fx.mixT === mixCols(s).n ? A().AF.LOOP_NEW : fx.mixT, -1 - f, v)
+                        : A().field(kind, num, A().AF.SETUP, f, v);
+        if (r === A().FULL) return 2;
+        if (r === A().NOTMET) { if (button != null) U.refuse(button); return 1; }
+        return 0;
+    }
+    const mixField = k => M.MIX_ROWS.findIndex(r => r.k === k);
+    /* GATE's steps (a user's pattern, 16-31, kept in the settings): each step changed a FIELD_SET of the settings */
+    function gatePut(pat, steps) {
+        if (pat < 16) return;
+        const g = M.state.gates[pat];
+        steps.forEach((v, k) => { if (g.steps[k] !== v) A().field(A().REC.SETTINGS, 0, pat, k, v); });
+    }
     /* the FX setup FX edits, for REVERT: whose it is (a song's index, "loops", "dj" or "keys") and its words (GLO's
      * title, REVERT's question) */
     function fxOwner() {
@@ -217,18 +248,8 @@
     }
     /* GLOBAL puts CHORUS, DELAY and REVERB where SENDS was; SENDS takes the place of the first of them */
     function setRouting(r) {
-        const s = setup();
-        if (s.routing === r) return;
-        fxEdit(() => {
-            if (r === "GLOBAL") {
-                s.chain = s.chain.filter(n => !M.SENDS.includes(n));
-                s.chain.splice(s.chain.indexOf("SENDS") + 1, 0, ...M.SENDS);
-            } else {
-                s.chain = s.chain.filter(n => n !== "SENDS");
-                s.chain.splice(s.chain.findIndex(n => M.SENDS.includes(n)), 0, "SENDS");
-            }
-            s.routing = r;
-        });
+        if (setup().routing === r || isDj()) return;
+        if (fxAct(A().AF.ROUTING, r === "SENDS" ? 1 : 0, B.GLO)) return;
         U.toast("ROUTING " + r);
     }
     /* LIMITER, DUCK, the METRONOME and, in SENDS, the sends keep their places (specs/ui/screens/fx.md) */
@@ -238,12 +259,14 @@
         if (fixedFx(s, name)) { U.toast(name + " DOES NOT MOVE"); return; }
         const i = vis.indexOf(name), j = i + d;
         if (j < 0 || j >= vis.length || vis[j] === "LIMITER") return;
-        fxEdit(() => {
-            const a = s.chain.indexOf(name), b = s.chain.indexOf(vis[j]);
-            s.chain[a] = vis[j];
-            s.chain[b] = name;
-        });
+        if (moveTo(name, s.chain.indexOf(vis[j]), B.SEL)) return;
         fx.sel = items().indexOf(name);
+    }
+    /* MOVE: effect name to place b of the chain, the one there taking its place (FX_MOVE): 0 done */
+    function moveTo(name, b, button) {
+        const r = A().act(A().FX_MOVE, [...recNow(), fxIndex(name), b]);
+        if (r === A().NOTMET) U.refuse(button);
+        return r === A().FULL || r === A().NOTMET;
     }
     const knobsOf = name => M.FX[name] ? M.FX[name].knobs : [];
     function fxPicture(name, y, h) {
@@ -378,9 +401,8 @@
     const keysNow = k => k === "lvl" ? U.set("KEYS GAIN") + 24 : U.set("KEYS MIX")[k];
     const keysDark = k => U.set("KEYS") === "DRY" && k !== "lvl" && k !== "pan";
     const keysWords = (k, v) => k === "lvl" ? (v > 24 ? "+" : "") + (v - 24) + " DB" : U.mixWords(k, v);
-    function keysSet(k, v) {
-        if (k === "lvl") U.changeSetting("KEYS GAIN", U.clamp(v, 0, 36) - 24);
-        else U.changeSetting("KEYS MIX", { ...U.set("KEYS MIX"), [k]: U.clamp(v, 0, k === "pan" ? 255 : 127) });
+    function keysSet(k, v) {                   /* (a FIELD_SET of the settings' KEYS column: LEVEL in dB) */
+        A().field(A().REC.SETTINGS, 0, A().AF.KEYS, mixField(k), k === "lvl" ? U.clamp(v, 0, 36) - 24 : U.clamp(v, 0, k === "pan" ? 255 : 127));
     }
     function drawMixer() {
         const s = PTFM.audio.fxSong(), rowsDef = mixRows(s), C = mixCols(s);
@@ -471,7 +493,7 @@
                 else if (e === E.SELECT) fx.mixR = U.clamp(fx.mixR + Math.sign(s), 0, rowsDef.length - 1);
                 else if (e === E.K1 && fx.mixT === C.n && isNew(sng)) {   /* NEW: RAM's, no edit */
                     const r = rowsDef[U.clamp(fx.mixR, 0, rowsDef.length - 1)];
-                    M.loopsNewSet(r.k, U.clamp(M.loopsNew(sng)[r.k] + s * (coarse ? 16 : 1), 0, r.k === "pan" ? 255 : 127));
+                    if (fxAct(-1 - mixField(r.k), U.clamp(M.loopsNew(sng)[r.k] + s * (coarse ? 16 : 1), 0, r.k === "pan" ? 255 : 127)) > 0) return;
                     U.showKnob(r.n + " NEW", U.mixWords(r.k, M.loopsNew(sng)[r.k]));
                 } else if (e === E.K1 && fx.mixT === C.n) {      /* KEYS: a setting, every setup's */
                     const r = rowsDef[U.clamp(fx.mixR, 0, rowsDef.length - 1)];
@@ -480,8 +502,8 @@
                 } else if (e === E.K1) {
                     const r = rowsDef[fx.mixR], ts = C.tracksOf(fx.mixT);
                     if (!ts.length) return;
-                    const v =U.clamp(mx[ts[0]][r.k] + s * (coarse ? 16 : 1), 0, r.max || 127);
-                    fxEdit(() => { for (const t of ts) mx[t][r.k] = v; });     /* a loop: all its tracks */
+                    const v = U.clamp(mx[ts[0]][r.k] + s * (coarse ? 16 : 1), 0, r.max || 127);
+                    if (fxAct(-1 - mixField(r.k), v) > 0) return;
                     for (const t of ts) PTFM.audio.mixUnset((sng === M.state.loops ? 16 : 0) + t, r.k);
                     U.showKnob(r.n + " " + M.hex(fx.mixT), U.mixWords(r.k, v));
                 }
@@ -492,7 +514,9 @@
             if (e === E.ALGORITHM && fx.gateEdit && fx.page === EDIT && heldSteps.length) {
                 const g = M.state.gates[setup().knobs.GATE[0]];
                 for (const k of heldSteps) fx.held[k].turned = true;
-                fxEdit(() => { for (const k of heldSteps) g.steps[k] = U.clamp(g.steps[k] + Math.sign(s), 1, 4); });
+                const to = g.steps.slice();
+                for (const k of heldSteps) to[k] = U.clamp(g.steps[k] + Math.sign(s), 1, 4);
+                gatePut(setup().knobs.GATE[0], to);
                 U.showKnob("STEP " + M.dec(heldSteps[0] + 1), ["OFF", "ON", "X2", "X3", "X4"][g.steps[heldSteps[0]]]);
                 return;
             }
@@ -506,12 +530,10 @@
             if (!kd) return;
             fx.last = ki;
             const st = setup(), from = knobNow(name, ki).v;     /* from what plays: no jump off a command's value */
-            fxEdit(() => {
-                const v = from;
-                if (kd.list) st.knobs[name][ki] = U.clamp(v + Math.sign(s), 0, kd.list.length - 1);
-                else st.knobs[name][ki] = U.clamp(v + s * (kd.step || 1) * (coarse ? 10 : 1), kd.min, kd.max);
-            });
-            PTFM.audio.fxUnset(name, ki);                    /* the knob turned wins over a command's value */
+            const v = kd.list ? U.clamp(from + Math.sign(s), 0, kd.list.length - 1) : U.clamp(from + s * (kd.step || 1) * (coarse ? 10 : 1), kd.min, kd.max);
+            if (fxAct(A().knobField(name, ki), v, null)) return;
+            PTFM.audio.fxUnset(name, ki);                    /* the knob turned wins over a command's value (so already:
+                                                             * the same) */
             U.showKnob(name + " " + kd.n, kval(name, ki, st.knobs[name][ki]));
         },
         tap(b) {
@@ -524,42 +546,42 @@
             if (b === B.GLO) {
                 const dj = isDj();                          /* DJ's: always SENDS */
                 /* THE KEYS: their TEMPO (3-600, by 10 with SEL held) and SWING (50-75 %, by 5) first, the keys' song's own
-                 * (a song's are SONGS' properties); heard at once */
-                const k = () => M.state.keys;
+                 * (a song's are SONGS' properties); heard at once. Each the keys' song's property as FIELD_SET (12 TEMPO,
+                 * 16 SWING) */
+                const k = () => M.state.keys, prop = (f, v) => A().field(A().REC.SONG, A().KEYS_SONG, A().AF.PROPS, f, v);
                 const time = isKeys() ? [
                     { name: "TEMPO", get: () => k().tempo + " BPM",
-                      change: (s, c) => fxEdit(() => { k().tempo = U.clamp(k().tempo + Math.sign(s) * (c ? 10 : 1), M.TEMPO_MIN, M.TEMPO_MAX); }) },
+                      change: (s, c) => prop(12, U.clamp(k().tempo + Math.sign(s) * (c ? 10 : 1), M.TEMPO_MIN, M.TEMPO_MAX)) },
                     { name: "SWING", get: () => k().swing + " %",
-                      change: (s, c) => fxEdit(() => { k().swing = U.clamp(k().swing + Math.sign(s) * (c ? 5 : 1), 50, 75); }) }] : [];
+                      change: (s, c) => prop(16, U.clamp(k().swing + Math.sign(s) * (c ? 5 : 1), 50, 75)) }] : [];
                 U.props("FX PROPERTIES FOR", time.concat([{ name: "ROUTING", get: () => setup().routing, fixed: dj,
                                                             change: dj ? null : () => setRouting(setup().routing === "GLOBAL" ? "SENDS" : "GLOBAL") }])
                     /* KEYS, EVERYWHERE: SETTINGS' KEYS, for every setup (specs/ui/screens/fx.md#the-keys-dry); not on DJ,
                      * where the keys play no notes */
                     .concat(dj ? [] : [{ name: "KEYS, EVERYWHERE", get: () => U.set("KEYS"),
-                        change: () => { U.changeSetting("KEYS", U.set("KEYS") === "DRY" ? "THROUGH FX" : "DRY"); U.toast("KEYS " + U.set("KEYS")); } }]),
+                        change: () => { A().field(A().REC.SETTINGS, 0, 0, A().AF.KEYS_DRY, U.set("KEYS") === "DRY" ? 0 : 1); U.toast("KEYS " + U.set("KEYS")); } }]),
                     B.GLO, fxOwner().name);
                 return true;
             }
             if (fx.page === MIXER) {
                 if (b === B.LFO) {
                     const sng = PTFM.audio.fxSong(), r = mixRows(sng)[fx.mixR];
-                    if (fx.mixT === mixCols(sng).n && isNew(sng)) { M.loopsNewSet(r.k, M.loopsNewDef(sng)[r.k]); return true; }   /* (NEW: a
+                    if (fx.mixT === mixCols(sng).n && isNew(sng)) { fxAct(-1 - mixField(r.k), M.loopsNewDef(sng)[r.k], B.LFO); return true; }   /* (NEW: a
                                                                 * new loop's default) */
                     if (fx.mixT === mixCols(sng).n) { keysSet(r.k, r.k === "lvl" ? 24 : M.KEYS_MIX_DEF[r.k]); return true; }   /* (KEYS: 0 DB, 80, 00, 7F) */
-                    fxEdit(() => { sng.mixer[fx.mixT][r.k] = r.def; });
+                    fxAct(-1 - mixField(r.k), r.def, B.LFO);
                     return true;
                 }
                 if (b === B.OCTM || b === B.OCTP) return false;
                 return b === B.SEL || b === B.EDIT || b === B.ENV;
             }
             if ((b === B.OCTP || b === B.OCTM) && st.on[name] !== undefined) {
-                fxEdit(() => { st.on[name] = b === B.OCTP; });
-                PTFM.audio.fxUnset(name, -1);
+                if (fxAct(A().AF.SWITCH + fxIndex(name), b === B.OCTP ? 1 : 0, b) > 0) return true;
                 U.toast(name + (st.on[name] ? " ON" : " OFF"));
                 return true;
             }
             if (b === B.LFO && fx.last >= 0 && M.FX[name]) {
-                fxEdit(() => { st.knobs[name][fx.last] = M.FX[name].knobs[fx.last].def; });
+                if (fxAct(A().knobField(name, fx.last), M.FX[name].knobs[fx.last].def, B.LFO)) return true;
                 U.showKnob(name + " " + M.FX[name].knobs[fx.last].n, kval(name, fx.last, st.knobs[name][fx.last]));
                 return true;
             }
@@ -571,7 +593,7 @@
                     /* the chain as it was, for HOME to put back (it is heard in its new order as it moves) */
                     if (a === "MOVE" && fixedFx(st, name)) { U.refuse(B.SEL); U.toast(name + " DOES NOT MOVE"); return; }
                     if (a === "MOVE") { fx.move = { chain: st.chain.slice(), sel: fx.sel }; U.toast("SELECT MOVES IT, SEL PUTS IT DOWN"); }
-                    if (a === "RESET" && M.FX[name]) fxEdit(() => { st.knobs[name] = M.FX[name].knobs.map(k => k.def); });
+                    if (a === "RESET" && M.FX[name]) A().act(A().FX_RESET, [...recNow(), fxIndex(name)]);
                     /* REVERT (specs/ui/saving.md#revert): the whole FX setup FX edits as saved (a song's other changes
                      * stay); what plays goes on with it from the next block */
                     if (a === "REVERT") U.askRevert("REVERT THE EFFECTS TO SAVED?", "FOR " + own.name, () => {
@@ -589,18 +611,16 @@
             }
             if (b === B.EDIT && name === "GATE" && fx.page === EDIT) {
                 if (fx.gateEdit) { fx.gateEdit = false; fx.sess = null; return true; }      /* keeping the changes */
-                /* the steps' session (specs/ui/controls.md): HOME puts back the gate patterns and GATE's
-                 * knobs as they were (the song looked up each time: REVERT replaces the model's objects) */
-                const sng = PTFM.audio.fxSong(), si = M.state.songs.indexOf(sng), of = () => si < 0 ? M.state.loops : M.state.songs[si];
-                fx.sess = U.session();
-                fx.sess.add("gates", () => M.state.gates, v => { M.state.gates = v; });
-                fx.sess.add("knobs", () => of() && of().fx.knobs.GATE, v => { if (of()) of().fx.knobs.GATE = v; });
+                /* the steps as they were (specs/ui/controls.md): HOME puts back the gate patterns and GATE's knobs, each a
+                 * change of its own (actions: a step's FIELD_SET of the settings, a knob's of the setup) */
+                fx.sess = { gates: M.state.gates.map(g => g.steps.slice()), knobs: st.knobs.GATE.slice() };
                 if (st.knobs.GATE[0] < 16) {                     /* a built-in pattern: edit a copy among yours */
                     const g = M.state.gates[st.knobs.GATE[0]];
                     const k = 16 + M.state.gates.slice(16).findIndex(x => x.steps.filter(Boolean).length <= 1);
                     const to = k >= 16 ? k : 16;
-                    fxEdit(() => { M.state.gates[to].steps = g.steps.slice(); st.knobs.GATE[0] = to; });
-                    PTFM.audio.fxUnset("GATE", 0);                /* the copy plays, over a command's pattern, as a knob turned would */
+                    gatePut(to, g.steps);
+                    fxAct(A().knobField("GATE", 0), to, B.EDIT);   /* (the copy plays, over a command's pattern, as a knob
+                                                                * turned would) */
                     U.toast(g.name + " COPIED TO " + M.state.gates[to].name);
                 }
                 fx.gateEdit = true;
@@ -609,7 +629,7 @@
             if (b === B.ENV && name === "GATE" && fx.page === EDIT) {
                 const o = U.open({ kind: "list", title: "GATE PATTERNS", opener: B.ENV, sel: st.knobs.GATE[0],
                     knob(e, s) { if (e === E.SELECT) this.sel = U.clamp(this.sel + s, 0, 31); },
-                    tap(bb) { if (bb === B.ENV) { U.close(this); fxEdit(() => { st.knobs.GATE[0] = this.sel; }); return true; } return false; },
+                    tap(bb) { if (bb === B.ENV) { U.close(this); fxAct(A().knobField("GATE", 0), this.sel, B.ENV); return true; } return false; },
                     draw() {
                         U.panel(2, Y0 + 2, 236, 206, this.title);
                         const top = Math.max(0, Math.min(this.sel - 6, 32 - 14));
@@ -630,7 +650,7 @@
                 const wi = U.whiteIndex(n), bi = U.blackIndex(n);
                 if (wi >= 0 && down) U.punchDown(wi);                     /* while held, or held on by ARP */
                 else if (wi >= 0) U.punchUp(wi);                          /* (ended already: leaving FX ends it) */
-                else if (bi === 10) { fx.bypass = down; PTFM.audio.fxBypass(down); }        /* F#5: BYPASS, while held */
+                else if (bi === 10) A().act(down ? A().BYPASS_BEGIN : A().BYPASS_END, recNow());   /* F#5: BYPASS, while held */
                 else if (bi >= 0 && down && liveFx().includes(LIVE_FX[bi])) pick(LIVE_FX[bi]);
                 return true;
             }
@@ -639,13 +659,14 @@
              * unless ALGORITHM turned meanwhile */
             if (fx.gateEdit && fx.page === EDIT && U.whiteIndex(n) >= 0) {
                 const g = M.state.gates[setup().knobs.GATE[0]], k = U.whiteIndex(n);
+                const step = v => { const to = g.steps.slice(); to[k] = v; gatePut(setup().knobs.GATE[0], to); };
                 if (down) {
                     fx.held[k] = { was: g.steps[k], turned: false };
-                    if (!g.steps[k]) fxEdit(() => { g.steps[k] = 1; });
+                    if (!g.steps[k]) step(1);
                 } else {
                     const h = fx.held[k];
                     delete fx.held[k];
-                    if (h && h.was && !h.turned) fxEdit(() => { g.steps[k] = 0; });
+                    if (h && h.was && !h.turned) step(0);
                 }
                 return true;
             }
@@ -674,13 +695,20 @@
             if (fx.move) {                                   /* HOME: the chain as it was */
                 const was = fx.move;
                 fx.move = false;
-                if (setup().chain.join() !== was.chain.join()) fxEdit(() => { setup().chain = was.chain; });
+                for (let i = 0; i < was.chain.length; i++)      /* (each effect back to its place, a move each) */
+                    if (setup().chain[i] !== was.chain[i] && moveTo(was.chain[i], i, B.HOME)) break;
                 fx.sel = was.sel;
                 U.toast("NOT MOVED");
                 return true;
             }
             if (fx.gateEdit) {                               /* HOME: dropping the changes */
-                if (fx.sess.drop()) PTFM.audio.fxNow();
+                const was = fx.sess;
+                let any = false;
+                for (let i = 16; i < 32; i++) if (M.state.gates[i].steps.join() !== was.gates[i].join()) { any = true; gatePut(i, was.gates[i]); }
+                was.knobs.forEach((v, k) => {
+                    if (setup().knobs.GATE[k] !== v) { any = true; fxAct(A().knobField("GATE", k), v, B.HOME); }
+                });
+                if (any) U.toast("CHANGES DROPPED");
                 fx.gateEdit = false; fx.sess = null;
                 return true;
             }
@@ -688,7 +716,7 @@
         },
         leave() {
             fx.gateEdit = false; fx.sess = null;
-            if (fx.bypass) { fx.bypass = false; PTFM.audio.fxBypass(false); }
+            if (fx.bypass) A().act(A().BYPASS_END, recNow());
             if (fx.page === LIVE && !U.punchKept()) U.punchOff();     /* (one ARP holds on plays on) */
             PTFM.audio.fxWatch(false);
             PTFM.audio.fxMine(null);

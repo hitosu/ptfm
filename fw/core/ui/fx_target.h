@@ -19,15 +19,15 @@ typedef struct {
 
 void fxt_from(const char *screen);      /* the screen FX was opened from (LOOPS, DJ keep theirs) */
 int fxt_get(fxt_t *t);                  /* which setup; 0 none (no song) */
+int fxt_of(int kind, int num, fxt_t *t);        /* a setup named by its record (an action's): 0 not there */
 int fxt_setup(const fxt_t *t, uint8_t *s64);    /* its setup as stored (edits included); 0: a new song's */
 int fxt_now(const fxt_t *t, uint8_t *s64);      /* what plays: the setup with the commands' changes (1), or as stored (0) */
 /* changing it: the setup as stored -> fn changes it -> the record into the edit memory. 0 done, -1 refused
  * (the button's blink), -2 the edit memory full */
 int fxt_edit(const fxt_t *t, void (*fn)(uint8_t *s64, void *arg), void *arg, int button);
-/* a song's TEMPO and SWING (FX's GLO for the keys' song, which SONGS never shows): read (1 there), and set into the
- * edit memory, the player told (0 done, -1 refused, -2 the edit memory full) */
+/* a song's TEMPO and SWING (FX's GLO for the keys' song, which SONGS never shows): read (1 there; set as the song's
+ * properties' FIELD_SET) */
 int fxt_time(const fxt_t *t, int *tempo, int *swing);
-int fxt_set_time(const fxt_t *t, int tempo, int swing, int button);
 
 /* the MIXER: columns (a song's tracks, the loops' loops), each its 6 bytes (LEVEL, PAN, DUCK, the sends); the loops' col
  * loops_n() is NEW, the next loop's own (RAM's: no edit) */

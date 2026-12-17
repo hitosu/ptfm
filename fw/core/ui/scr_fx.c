@@ -13,6 +13,8 @@
 #include "fx_target.h"
 #include "fx_pics.h"
 #include "fxm.h"
+#include "act.h"
+#include "../store/store.h"
 #include "../play/player.h"
 #include "../play/rec.h"
 #include "../play/loops.h"
@@ -117,17 +119,35 @@ typedef struct { int e, k, v, on; } chg_t;
 static void ch_knob(uint8_t *s, void *a) { chg_t *c = a; fxd_set(s, c->e, c->k, c->v); }
 static void ch_on(uint8_t *s, void *a) { chg_t *c = a; fxd_set_on(s, c->e, c->on); }
 static void ch_reset(uint8_t *s, void *a) { chg_t *c = a; fxd_reset(s, c->e); }
-static void ch_routing(uint8_t *s, void *a) { chg_t *c = a; fxd_set_routing(s, c->v); }
-static void ch_chain(uint8_t *s, void *a) { (void)a; fxd_set_chain(s, fxb.move_chain, fx.move_n); }
-static uint8_t chain_new[12];
-static int chain_new_n;
-static void ch_chain_new(uint8_t *s, void *a) { (void)a; fxd_set_chain(s, chain_new, chain_new_n); }
 static int edit(void (*fn)(uint8_t *, void *), void *arg, int button)
 {
     int r = fxt_edit(&tg, fn, arg, button);
     if (r == -2) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));
     if (!r) refresh();
     return r;
+}
+/* a knob, a switch (AF_SWITCH + e) or a mixer field (-1 - its field, the MIXER's column) of the setup set to v, an
+ * action (FIELD_SET): 0 done or so already, 1 refused (button's blink), 2 the edit memory full (said) */
+static int knob_field(int e, int k) { return fxd_code(e, k) ? fxd_code(e, k) : AF_BYTE + fxd_byte(e, k); }
+static int mix_new(int c);
+static int fx_act(int f, int v, int button)
+{
+    int r = f < 0 ? act_field(tg.kind, tg.num, mix_new(fx.mix_t) ? AF_LOOP_NEW : fx.mix_t, -1 - f, v)
+                  : act_field(tg.kind, tg.num, AF_SETUP, f, v);
+    if (r == ACT_FULL) { ui_toast_t(TX("MEMORY FOR EDITS IS FULL")); return 2; }
+    if (r == ACT_NOTMET) { if (button >= 0) ui_refuse(button); return 1; }
+    refresh();
+    return 0;
+}
+/* MOVE: effect e to place b of the chain, the one there taking its place (FX_MOVE): 0 done */
+static int move_to(int e, int b, int button)
+{
+    uint8_t a[4] = {(uint8_t)tg.kind, tg.num, (uint8_t)e, (uint8_t)b};
+    int r = act(A_FX_MOVE, a, 4);
+    if (r == ACT_FULL) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));
+    else if (r == ACT_NOTMET) ui_refuse(button);
+    refresh();
+    return r == ACT_FULL || r == ACT_NOTMET;
 }
 static void sound_knob(int e, int k)
 {
@@ -154,8 +174,7 @@ static void turn_knob(int e, int ki, int s, int coarse, int button)
     chg_t c = {e, ki, 0, 0};
     if (kd->list) c.v = ui_clamp(from + (s > 0 ? 1 : -1), 0, kd->n - 1);
     else c.v = ui_clamp(from + s * kd->step * (coarse ? 10 : 1), kd->min, kd->max);
-    if (edit(ch_knob, &c, button)) return;
-    sound_knob(e, ki);
+    if (fx_act(knob_field(e, ki), c.v, button)) return;
     char nm[32], v[16];
     ui_fmt(nm, sizeof nm, "%s %s", T(FX_EFF[e].name), T(kd->name));
     ktext(e, ki, fxd_get(set_s, e, ki), v);
@@ -164,10 +183,12 @@ static void turn_knob(int e, int ki, int s, int coarse, int button)
 static void gate_steps(int pat, uint8_t *steps) { fx_gate_steps(pat, steps); }
 
 /* GATE's steps (fx.md#gate): the user's patterns (16-31) kept in the settings record */
-static void gate_put(int pat, const uint8_t *steps)
+static void gate_put(int pat, const uint8_t *steps)      /* (each step changed a GATE_STEP: FIELD_SET of the settings) */
 {
+    uint8_t was[16];
     if (pat < 16) return;
-    ui_gate_set(pat - 16, steps);
+    gate_steps(pat, was);
+    for (int k = 0; k < 16; k++) if (was[k] != steps[k]) act_field(REC_SETTINGS, 0, pat, k, steps[k]);
     fx.gate_changed = 1;
 }
 
@@ -458,12 +479,8 @@ static void move_sel(int d)
     if (i < 0 || j < 0 || j >= nv || vis[j] == FE_LIMITER) return;
     int a = -1, b = -1;
     for (int k = 0; k < nc; k++) { if (c[k] == e) a = k; if (c[k] == vis[j]) b = k; }
-    memcpy(chain_new, c, (size_t)nc);
-    chain_new_n = nc;
-    chain_new[a] = vis[j];
-    chain_new[b] = (uint8_t)e;
-    if (edit(ch_chain_new, 0, B_SEL)) return;
-    if (tg.plays) player_fx_reload();
+    (void)a;
+    if (move_to(e, b, B_SEL)) return;
     pick(e);
 }
 static int fixed_fx(int e) { return e == FE_DUCK || e == FE_METRONOME || e == FE_LIMITER || (fxd_sends(set_s) && is_send(e)); }
@@ -490,11 +507,9 @@ static void knob(int e, int s, int coarse)
             int key = rows[ui_clamp(fx.mix_r, 0, nr - 1)], keys = mix_keys(fx.mix_t);
             mix_get(fx.mix_t, six);
             int v = ui_clamp(six[key] + s * (coarse ? keys && key == 0 ? 6 : 16 : 1), 0, keys && key == 0 ? 36 : key == 1 ? 255 : 127);
-            if (keys) ui_keys_mix_set(key, key == 0 ? v - 24 : v);   /* (a setting: every setup's) */
+            if (keys) act_field(REC_SETTINGS, 0, AF_KEYS, key, key == 0 ? v - 24 : v);   /* (a setting: every setup's) */
             else {
-                int r = fxt_mix_set(&tg, fx.mix_t, key, v, -1);
-                if (r == -2) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));
-                if (r) return;
+                if (fx_act(-1 - key, v, -1) > 0) return;
             }
             char nm[16], w[24];
             ui_fmt(nm, sizeof nm, "%s %s", T(MIX_NAME[key]), keys ? T("KEYS") : mix_new(fx.mix_t) ? T("NEW") : ui_hex2(fx.mix_t));
@@ -543,9 +558,7 @@ static void routing_change(int d, int c)
 {
     (void)d; (void)c;
     if (is_dj()) return;
-    chg_t ch = {0, 0, !fxd_sends(set_s), 0};
-    if (edit(ch_routing, &ch, B_GLO)) return;
-    if (tg.plays) player_fx_reload();
+    if (fx_act(AF_ROUTING, !fxd_sends(set_s), B_GLO)) return;
     ui_toast(fxd_sends(set_s) ? T("ROUTING SENDS") : T("ROUTING GLOBAL"));
 }
 static const char *routing_get(void) { refresh(); return fxd_sends(set_s) ? T("SENDS") : T("GLOBAL"); }
@@ -566,7 +579,8 @@ static void tempo_change(int d, int c)
     refresh();
     if (!fxt_time(&tg, &t, &sw)) return;
     t = ui_clamp(t + (d > 0 ? 1 : -1) * (c ? 10 : 1), (int)REC_TEMPO_MIN, (int)REC_TEMPO_MAX);
-    if (fxt_set_time(&tg, t, sw, B_GLO) == -2) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));
+    if (act_field(REC_SONG, tg.num, AF_PROPS, 12, t) == ACT_FULL) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));   /* (KEYS_PROPS:
+                                                         * the song's properties' FIELD_SET) */
 }
 static const char *swing_get(void)
 {
@@ -583,16 +597,14 @@ static void swing_change(int d, int c)
     refresh();
     if (!fxt_time(&tg, &t, &sw)) return;
     sw = ui_clamp(sw + (d > 0 ? 1 : -1) * (c ? 5 : 1), 50, 75);
-    if (fxt_set_time(&tg, t, sw, B_GLO) == -2) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));
+    if (act_field(REC_SONG, tg.num, AF_PROPS, 16, sw) == ACT_FULL) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));
 }
 /* KEYS, EVERYWHERE: SETTINGS' KEYS, for every setup (fx.md#the-keys-dry): the keys heard through the effects, or dry */
 static const char *keys_get(void) { return T(UI_KEYS_FX[ui_set[S_KEYS_FX] ? 1 : 0]); }
 static void keys_change(int d, int c)
 {
     (void)d; (void)c;
-    ui_set[S_KEYS_FX] = (int16_t)!ui_set[S_KEYS_FX];
-    ui_settings_changed();
-    ui_settings_apply(S_KEYS_FX);
+    act_field(REC_SETTINGS, 0, 0, AF_KEYS_DRY, !ui_set[S_KEYS_FX]);
     ui_toast(ui_set[S_KEYS_FX] ? T("KEYS DRY") : T("KEYS THROUGH FX"));
 }
 static int menu_e;
@@ -614,8 +626,9 @@ static void menu_pick(int id)
         fx.move_sel = fx.sel;
         ui_toast_t(TX("SELECT MOVES IT, SEL PUTS IT DOWN"));
     } else if (id == 2 && e < FE_N) {                   /* RESET */
-        chg_t c = {e, 0, 0, 0};
-        if (!edit(ch_reset, &c, B_SEL) && tg.plays) player_fx_reload();
+        uint8_t a[3] = {(uint8_t)tg.kind, tg.num, (uint8_t)e};
+        if (act(A_FX_RESET, a, 3) == ACT_FULL) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));
+        else refresh();
     } else if (id == 3) {                               /* REVERT: every effect as saved, after a question */
         static char l1[32];
         ui_fmt(l1, sizeof l1, T("FOR %s"), tg.name);
@@ -634,8 +647,7 @@ static int gl_tap(ui_overlay_t *o, int b)
 {
     if (b != B_ENV) return 0;
     ui_close(o);
-    chg_t c = {FE_GATE, 0, gl_sel, 0};
-    if (!edit(ch_knob, &c, B_ENV)) sound_knob(FE_GATE, 0);
+    fx_act(knob_field(FE_GATE, 0), gl_sel, B_ENV);
     return 1;
 }
 static void gl_draw(ui_overlay_t *o)
@@ -687,28 +699,23 @@ static int tap(int b)
             mix_rows(rows);
             int key = rows[ui_clamp(fx.mix_r, 0, 5)];
             if (mix_keys(fx.mix_t)) {                   /* (KEYS: 0 DB, 80, 00, the sends 7F) */
-                ui_keys_mix_set(key, key == 0 ? 0 : UI_KEYS_MIX_DEF[key]);
+                act_field(REC_SETTINGS, 0, AF_KEYS, key, key == 0 ? 0 : UI_KEYS_MIX_DEF[key]);
                 return 1;
             }
-            int r = fxt_mix_set(&tg, fx.mix_t, key, mix_new(fx.mix_t) ? loops_new_def()[key] : MIX_DEF[key], B_LFO);   /* (NEW: a
-                                                         * new loop's default) */
-            if (r == -2) ui_toast_t(TX("MEMORY FOR EDITS IS FULL"));
+            fx_act(-1 - key, mix_new(fx.mix_t) ? loops_new_def()[key] : MIX_DEF[key], B_LFO);   /* (NEW: a new loop's
+                                                         * default) */
             return 1;
         }
         if (b == B_OCTM || b == B_OCTP) return 0;
         return b == B_SEL || b == B_EDIT || b == B_ENV;
     }
     if ((b == B_OCTP || b == B_OCTM) && e < FE_N) {
-        chg_t c = {e, 0, 0, b == B_OCTP};
-        if (edit(ch_on, &c, b)) return 1;
-        if (tg.plays) player_fx_cmd(b == B_OCTP ? 0xAE : 0xAF, (uint8_t)e);
+        if (fx_act(AF_SWITCH + e, b == B_OCTP, b) > 0) return 1;
         ui_toast(ui_txt_v(b == B_OCTP ? T("# ON") : T("# OFF"), T(FX_EFF[e].name)));
         return 1;
     }
     if (b == B_LFO && fx.last >= 0 && e < FE_N && fx.last < nknobs(e)) {
-        chg_t c = {e, fx.last, FX_EFF[e].k[fx.last].def, 0};
-        if (edit(ch_knob, &c, B_LFO)) return 1;
-        sound_knob(e, fx.last);
+        if (fx_act(knob_field(e, fx.last), FX_EFF[e].k[fx.last].def, B_LFO)) return 1;
         char nm[32], v[16];
         ui_fmt(nm, sizeof nm, "%s %s", T(FX_EFF[e].name), T(FX_EFF[e].k[fx.last].name));
         ktext(e, fx.last, fxd_get(set_s, e, fx.last), v);
@@ -745,8 +752,7 @@ static int tap(int b)
                 if (on <= 1) { to = i; break; }
             }
             gate_put(to, st);
-            chg_t c = {FE_GATE, 0, to, 0};
-            if (!edit(ch_knob, &c, B_EDIT)) sound_knob(FE_GATE, 0);
+            fx_act(knob_field(FE_GATE, 0), to, B_EDIT);
             char a[16], bb[16], line[48];
             ui_fmt(line, sizeof line, T("%s COPIED TO %s"), fxd_gate_name(pat, a), fxd_gate_name(to, bb));
             ui_toast(line);
@@ -769,7 +775,7 @@ static int key(int n, int down)
     if (fx.page == LIVE) {                              /* LIVE: the keys play no notes */
         int wi = ui_white_index(n), bi = ui_black_index(n);
         if (wi >= 0) { if (down) ui_punch_down(wi); else ui_punch_up(wi); }
-        else if (bi == BYPASS_KEY) { fx.bypass = down; player_fx_bypass(down); }
+        else if (bi == BYPASS_KEY) { uint8_t a[2] = {(uint8_t)tg.kind, tg.num}; act(down ? A_BYPASS_BEGIN : A_BYPASS_END, a, 2); }
         else if (bi >= 0 && down && live_has(bi)) pick(bi);
         return 1;
     }
@@ -842,9 +848,11 @@ static int back(void)
         fx.move = 0;
         uint8_t c[12];
         int n = fxd_chain(set_s, c);
-        if (n != fx.move_n || memcmp(c, fxb.move_chain, (size_t)n)) {
-            if (!edit(ch_chain, 0, B_HOME) && tg.plays) player_fx_reload();
-        }
+        for (int i = 0; i < n && n == fx.move_n; i++)     /* (each effect back to its place, a move each) */
+            if (c[i] != fxb.move_chain[i]) {
+                if (move_to(fxb.move_chain[i], i, B_HOME)) break;
+                n = fxd_chain(set_s, c);
+            }
         fx.sel = fx.move_sel;
         ui_toast_t(TX("NOT MOVED"));
         return 1;
@@ -855,8 +863,7 @@ static int back(void)
             for (int i = 0; i < 16; i++) gate_put(16 + i, fxb.gate_was[i]);
             for (int k = 0; k < 4; k++) {
                 if (fxd_get(set_s, FE_GATE, k) == fx.gate_knob_was[k]) continue;
-                chg_t c = {FE_GATE, k, fx.gate_knob_was[k], 0};
-                if (!edit(ch_knob, &c, B_HOME)) sound_knob(FE_GATE, k);
+                fx_act(knob_field(FE_GATE, k), fx.gate_knob_was[k], B_HOME);
             }
             ui_toast_t(TX("CHANGES DROPPED"));
         }
@@ -935,9 +942,16 @@ static void leave(const ui_screen_t *to)
     fx_watch(0);
     fx_timed(0);
     fx.gate_edit = 0;
-    if (fx.bypass) { fx.bypass = 0; player_fx_bypass(0); }
+    if (fx.bypass) { uint8_t a[2] = {(uint8_t)tg.kind, tg.num}; act(A_BYPASS_END, a, 2); }
     if (fx.page == LIVE && !ui_punch_kept()) ui_punch_off();   /* (one ARP holds on plays on) */
     fxt_from(0);
+}
+int fx_bypass_act(int on)               /* BYPASS_BEGIN / _END (act.c) */
+{
+    if (fx.bypass == (on != 0)) return ACT_SKIP;
+    fx.bypass = on != 0;
+    player_fx_bypass(on);
+    return ACT_OK;
 }
 static const char *sub(void) { return T(PAGES[fx.page]); }
 static const char *seq(void)

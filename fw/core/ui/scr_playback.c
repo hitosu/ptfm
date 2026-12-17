@@ -8,6 +8,7 @@
 #include "ui_grid.h"
 #include "ui_data.h"
 #include "ui_ed.h"
+#include "act.h"
 #include "../play/player.h"
 #include "../store/store.h"
 
@@ -83,7 +84,8 @@ static int db_now(void)
 }
 static void set_share(uint32_t share, const ui_song_t *sg)
 {
-    player_tempo_share(share);
+    uint8_t a[3] = {(uint8_t)share, (uint8_t)(share >> 8), (uint8_t)(share >> 16)};
+    if (act(A_SONG_SPEED, a, 3)) return;
     spd.share = share;
     spd.share_at = ui_now() | 1;
     spd.last = K_K4;
@@ -94,7 +96,8 @@ static void set_share(uint32_t share, const ui_song_t *sg)
 }
 static void set_db(int db)
 {
-    player_song_volume(db);
+    uint8_t a[1] = {(uint8_t)db};
+    if (act(A_SONG_VOLUME, a, 1)) return;
     spd.db = db;
     spd.db_at = ui_now() | 1;
     spd.last = K_K3;
@@ -134,10 +137,14 @@ static void knob(int e, int s, int coarse)
         set_db(ui_clamp(db_now() + s * (coarse ? 6 : 1), VOL_OFF, 6));
         return;
     }
-    if (e == K_SELECT) { player_step(s > 0 ? 1 : -1); return; }   /* a row at a time, the row holding meanwhile */
+    if (e == K_SELECT) { uint8_t a[1] = {(uint8_t)(s > 0 ? 1 : -1)}; act(A_SONG_STEP, a, 1); return; }   /* a row at a time, the row holding meanwhile */
     if (e == K_K1 && has && w.pos >= 0) {               /* another position: playing, when the row ends */
-        player_skip(s > 0 ? 1 : -1);
         int to = ui_clamp(w.pos + (s > 0 ? 1 : -1), 0, w.npos - 1);
+        uint8_t a[2] = {(uint8_t)w.song, (uint8_t)to};
+        player_state_t ps;
+        ui_player_state(&ps);
+        if (ps.playing) act(A_JUMP, a, 2);
+        else player_skip(s > 0 ? 1 : -1);               /* (paused: where PLAY resumes, not an action) */
         ui_song_t sg;
         char v[32];
         if (ui_song(w.song, &sg)) {
@@ -161,7 +168,7 @@ static const char *p_unload(void)                       /* (what is held: the so
     if (st.what == PL_DJ) return T("DJ");
     return ui_song(st.song, &s) ? s.name : "";
 }
-static void p_unload_edit(void) { ui_close(0); ui_unload_song(); }   /* (EDIT on it: done, the panel closed) */
+static void p_unload_edit(void) { ui_close(0); act(A_UNLOAD_SONG, 0, 0); }   /* (EDIT on it: done, the panel closed) */
 static void list_play(int song) { ui_cur.song = (uint8_t)song; ui_play_song((uint8_t)song, 0); }
 static int edit_pat;                                    /* EDIT: the EDITOR on the playing pattern (after the EDITOR's own
                                                          * pattern's warning, ed_own_ask) */

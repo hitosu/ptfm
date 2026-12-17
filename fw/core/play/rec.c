@@ -654,6 +654,10 @@ PLAT_COLD int rec_cart(uint8_t num, rec_cart_t *c)
         c->base = p;
         c->base_len = p ? len : 0u;
         c->base_n = p ? p[9] : 0u;
+        {
+            const builtin_rec_t *b = store_builtin_packed(p);
+            c->bi = b ? (uint8_t)(b - builtin_recs + 1) : 0u;
+        }
         if (p && REC_CART_HEAD + (uint32_t)SLOT_SIZE[k] * c->base_n > len)
             return c->kind = 0, -1;
         c->head = h ? h : p;
@@ -699,8 +703,8 @@ static uint32_t level_pos(uint8_t kind)
          : kind == REC_CHIP ? 181u : 68u;
 }
 
-static PLAT_COLD const uint8_t *slot_raw(const rec_cart_t *c, uint8_t slot)
-{
+static PLAT_COLD const uint8_t *slot_raw(const rec_cart_t *c, uint8_t slot, uint8_t *buf, uint32_t from, uint32_t n)
+{                                        /* (a built-in's: bytes from to from + n - 1 unpacked into buf, at their places) */
     const uint8_t *s = 0;
     uint32_t len;
     if (!c->kind || slot >= c->nslots)
@@ -710,22 +714,51 @@ static PLAT_COLD const uint8_t *slot_raw(const rec_cart_t *c, uint8_t slot)
     if (!s) {                            /* (as the flash has it) */
         if (!c->base || slot >= c->base_n)
             return 0;
-        s = c->base + REC_CART_HEAD + (uint32_t)SLOT_SIZE[c->kind] * slot;
+        if (c->bi && !buf)               /* (a built-in cartridge's, read without a buffer: a FUSION's, sampler's or
+                                          * favourite's never is) */
+            return 0;
+        if (c->bi)
+            bi_part(&builtin_recs[c->bi - 1u], slot, from, n < builtin_recs[c->bi - 1u].pk->sz - from ? n
+                    : builtin_recs[c->bi - 1u].pk->sz - from, buf);
+        s = c->bi ? buf : c->base + REC_CART_HEAD + (uint32_t)SLOT_SIZE[c->kind] * slot;
     }
     return s;
 }
 
-const uint8_t *rec_slot(const rec_cart_t *c, uint8_t slot)
+const uint8_t *rec_slot(const rec_cart_t *c, uint8_t slot, uint8_t *buf)
 {
-    const uint8_t *s = c->kind == REC_FAV ? 0 : slot_raw(c, slot);     /* (a favourite is no instrument) */
+    const uint8_t *s = c->kind == REC_FAV ? 0 : slot_raw(c, slot, buf, 0, ~0u);   /* (a favourite is no instrument) */
     if (!s || rec_bits(s, name_pos(c->kind), 6) == REC_NAME_EMPTY)
         return 0;
     return s;
 }
 
+/* rec_slot's answer, a built-in's slot not unpacked whole: its name's bytes only, and those of bits pos to pos + nb - 1
+ * (nb 0: none) */
+static const uint8_t *slot_part(const rec_cart_t *c, uint8_t slot, uint8_t *buf, uint32_t pos, uint32_t nb)
+{
+    uint32_t np = name_pos(c->kind);
+    const uint8_t *s = c->kind == REC_FAV ? 0 : slot_raw(c, slot, buf, np >> 3, ((np + 5u) >> 3) - (np >> 3) + 1u);
+    if (!s || rec_bits(s, np, 6) == REC_NAME_EMPTY)
+        return 0;
+    if (nb && c->bi && s == buf)         /* (a built-in's, as the flash has it) */
+        bi_part(&builtin_recs[c->bi - 1u], slot, pos >> 3, ((pos + nb - 1u) >> 3) - (pos >> 3) + 1u, buf);
+    return s;
+}
+
+int rec_slot_is(const rec_cart_t *c, uint8_t slot, uint8_t *buf) { return slot_part(c, slot, buf, 0, 0) != 0; }
+
+int rec_slot_level(const rec_cart_t *c, uint8_t slot, uint8_t *buf, int8_t *level)
+{
+    const uint8_t *s = slot_part(c, slot, buf, level_pos(c->kind), 8);
+    if (s)
+        *level = rec_level(c->kind, s);
+    return s != 0;
+}
+
 const uint8_t *rec_fav(const rec_cart_t *c, uint8_t slot)
 {
-    const uint8_t *s = c->kind == REC_FAV ? slot_raw(c, slot) : 0;
+    const uint8_t *s = c->kind == REC_FAV ? slot_raw(c, slot, 0, 0, 0) : 0;
     return s && s[1] != 0xFFu ? s : 0;
 }
 

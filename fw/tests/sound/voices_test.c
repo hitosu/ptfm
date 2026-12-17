@@ -73,6 +73,7 @@
 #include "../../core/play/rec.h"
 #include "../../core/store/store.h"
 #include "pool_check.h"
+static uint8_t slot_buf[REC_SLOT_BUF];   /* (a built-in's slot, unpacked) */
 
 /* the returns' rules cases written before the FM-1's weights (the order, 4 a block, the tails' fades, a mute's or a
  * VOICES change's returns, the waits they count): run with the budget out of their way (it never stops a walk there);
@@ -280,7 +281,7 @@ static int first_of(uint8_t kind, pl_inst_t *in, double *got, int (*ok)(pl_inst_
         if (rec_cart((uint8_t)c, &rc) || rc.kind != kind)
             continue;
         for (s = 0; s < rc.nslots && s < 128; s++) {
-            if (!rec_slot(&rc, (uint8_t)s))
+            if (!rec_slot(&rc, (uint8_t)s, slot_buf))
                 continue;
             in->cart = (uint8_t)c;
             in->slot = (uint8_t)s;
@@ -316,7 +317,8 @@ static pl_inst_t quick_in;
 static int ok_long(pl_inst_t in, double *alone_off)
 {
     const uint8_t *slot;
-    if (pl_engine(in, &slot) == EN_JUNO) {
+    uint8_t sb[REC_SLOT_BUF];
+    if (pl_engine_at(in, &slot, sb) == EN_JUNO) {
         uint8_t p[JUNO_PATCH_BYTES];
         rec_juno_patch(slot, p);
         if (p[2] || p[8] || p[4] || (p[3] && !(p[17] & 1u)) || juno_chorus_mode(p))   /* (DCO LFO, VCF LFO, the noise,
@@ -329,9 +331,10 @@ static int ok_rel_short(pl_inst_t in, double *unused)   /* a Juno-106 whose RELE
                                                           * let-go */
 {
     const uint8_t *slot;
+    uint8_t sb[REC_SLOT_BUF];
     uint8_t p[JUNO_PATCH_BYTES];
     (void)unused;
-    if (pl_engine(in, &slot) != EN_JUNO)
+    if (pl_engine_at(in, &slot, sb) != EN_JUNO)
         return 0;
     rec_juno_patch(slot, p);
     return juno_release_ticks(p) < 118u;
@@ -352,9 +355,10 @@ static int ok_slow(pl_inst_t in, double *unused)   /* a Juno-106 pad with a slow
                                           * and up), its VCA on the envelope */
 {
     const uint8_t *slot;
+    uint8_t sb[REC_SLOT_BUF];
     uint8_t p[JUNO_PATCH_BYTES];
     *unused = 0;
-    if (pl_engine(in, &slot) != EN_JUNO)
+    if (pl_engine_at(in, &slot, sb) != EN_JUNO)
         return 0;
     rec_juno_patch(slot, p);
     return p[11] >= 50 && p[13] >= 100 && !(p[17] & 4u);
@@ -708,7 +712,7 @@ static void never_taken_all(void)
             continue;
         for (s = 0; s < rc.nslots && s < 128; s++) {
             pl_inst_t in = {(uint8_t)c, (uint8_t)s};
-            if (!rec_slot(&rc, (uint8_t)s))
+            if (!rec_slot(&rc, (uint8_t)s, slot_buf))
                 continue;
             nin++;
             for (k = 0; k < (int)(sizeof A / sizeof A[0]); k++)
@@ -1090,7 +1094,7 @@ static void pars_at_return(pl_inst_t dx, pl_inst_t dx2, pl_inst_t ju, pl_inst_t 
             continue;
         for (s = 0; s < rc.nslots && s < 128 && f < 0; s++) {
             pl_inst_t in = {(uint8_t)c, (uint8_t)s};
-            if (!rec_slot(&rc, (uint8_t)s))
+            if (!rec_slot(&rc, (uint8_t)s, slot_buf))
                 continue;
             for (row = 12; row < 128 && f < 0; row++) {
                 uint32_t n = pl_fusion_row(in, (uint32_t)row, pl_fcells), j, e, cmds;
@@ -1099,7 +1103,7 @@ static void pars_at_return(pl_inst_t dx, pl_inst_t dx2, pl_inst_t ju, pl_inst_t 
                     pl_inst_t li = {cl->cart, cl->slot};
                     if ((cl->has & (RC_NOTE | RC_INS)) != (RC_NOTE | RC_INS) || cl->note == REC_NOTE_OFF)
                         continue;
-                    e = pl_engine(li, 0);
+                    e = pl_engine(li);
                     for (j = cmds = 0; j < cl->n; j++)
                         cmds += cl->cmd[j][0] >= 0x40u && cl->cmd[j][0] < 0x80u;
                     if ((e == EN_DX7 || e == EN_SAMP || e == EN_CHIP) && cmds) {
@@ -1799,9 +1803,10 @@ static void born_unloop(pl_inst_t lp, pl_inst_t dx)
 static uint32_t chip_end_of(pl_inst_t in, uint8_t pc, uint8_t pv, uint32_t np, int held)
 {
     const uint8_t *slot;
+    uint8_t sb[REC_SLOT_BUF];
     chip_patch_t cp;
     chip_voice_t cv;
-    if (pl_engine(in, &slot) != EN_CHIP)
+    if (pl_engine_at(in, &slot, sb) != EN_CHIP)
         return 0;
     chip_unpack(slot, &cp);
     if (np)
@@ -1816,10 +1821,11 @@ static uint32_t chip_frame_blocks(pl_inst_t in, uint8_t pc, uint8_t pv, uint32_t
 {
     const uint32_t B = (uint32_t)CHIP_N << 16;
     const uint8_t *slot;
+    uint8_t sb[REC_SLOT_BUF];
     chip_patch_t cp;
     chip_voice_t cv;
     uint32_t i, a;
-    if (pl_engine(in, &slot) != EN_CHIP)
+    if (pl_engine_at(in, &slot, sb) != EN_CHIP)
         return 0;
     chip_unpack(slot, &cp);
     if (np)
@@ -2260,13 +2266,14 @@ static void track_aba(pl_inst_t dx, pl_inst_t dx2)
 static void born_cannot(pl_inst_t sm)
 {
     const uint8_t *slot, *p = 0;
+    uint8_t sb[REC_SLOT_BUF];
     uint32_t len = 0, k;
     uint8_t ver;
     rec_sinst_t si;
     pl_voice_t *v, *let = 0;
     int played = -1;
     pool_empty();
-    if (pl_engine(sm, &slot) == EN_SAMP) {
+    if (pl_engine_at(sm, &slot, sb) == EN_SAMP) {
         rec_sampler_inst(slot, &si);
         p = store_get(REC_SAMPLE, si.sample, 0, &len, &ver);
     }
@@ -2466,7 +2473,7 @@ static void fusion_restart(pl_inst_t dx)
     int ok;
     pool_empty();
     rows = pl_fusion_row(f, 60, pl_fcells);
-    if (rows < 4u || pl_engine((pl_inst_t){pl_fcells[3].cart, pl_fcells[3].slot}, 0) != EN_CHIP) {
+    if (rows < 4u || pl_engine((pl_inst_t){pl_fcells[3].cart, pl_fcells[3].slot}) != EN_CHIP) {
         check("FUSION A5:03 row 60: a CHIP layer with E9x (the runner's case)", 0);
         return;
     }
@@ -2638,7 +2645,7 @@ static void ghost_unlooped(pl_inst_t lp)
     rec_cart_t rc;
     int kase, ok = 1;
     p = store_get(REC_SAMPLER, lp.cart, 0, &len, &ver);
-    if (!p || len > sizeof was || rec_cart(lp.cart, &rc) || !(sl = rec_slot(&rc, lp.slot)) || !rc.base ||
+    if (!p || len > sizeof was || rec_cart(lp.cart, &rc) || !(sl = rec_slot(&rc, lp.slot, 0)) || !rc.base ||
         sl < rc.base || (uint32_t)(sl - rc.base) + 40u > len) {
         check("a sampler ghost whose instrument's loop is edited while it waits: its cartridge's slot found", 0);
         return;
@@ -2701,7 +2708,7 @@ static void ghost_edit_walk(pl_inst_t lp)
     rec_cart_t rc;
     int kase, ok = 1;
     p = store_get(REC_SAMPLER, lp.cart, 0, &len, &ver);
-    if (!p || len > sizeof was || rec_cart(lp.cart, &rc) || !(sl = rec_slot(&rc, lp.slot)) || !rc.base ||
+    if (!p || len > sizeof was || rec_cart(lp.cart, &rc) || !(sl = rec_slot(&rc, lp.slot, 0)) || !rc.base ||
         sl < rc.base || (uint32_t)(sl - rc.base) + 40u > len) {
         check("a sampler ghost's instrument edited, then a walk: its cartridge's slot found", 0);
         return;

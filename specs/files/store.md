@@ -123,7 +123,7 @@ A 16-byte header, then the payload; the next record starts at the next multiple 
 | 0x24 | a LOOPS set: a copy of the loops with their solos ([loops.md](loops.md#sets)) | 00-EF (`F0`-`FF` kept for built-in sets, none yet) | the part, 0-15 (a part 16 made elsewhere kept, never read) | 1 |
 | 0x30 | settings ([settings.md](settings.md)) | 00 | 0 | 1 |
 | 0x31 | the MIDI map: MIDI learn's mappings ([midi.md](midi.md)) | 00 | 0 | 1 |
-| 0x32 | AUTOMATIONS: the controls recorded, 16 slots ([automations.md](automations.md)) | 00 | the slot × 16 + the part, 0-255 | 1 |
+| 0x32 | AUTOMATIONS: the controls or the actions recorded, 16 slots ([automations.md](automations.md)) | 00 | the slot × 16 + the part, 0-255 | 1 and 2: a slot's parts CONTROLS' or ACTIONS' ([automations.md](automations.md#versions)) |
 
 **Version** is each kind's current layout, the one the device reads ([disk.md](disk.md#versions)).
 

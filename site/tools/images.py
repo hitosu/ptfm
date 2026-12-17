@@ -12,8 +12,9 @@
                                                   (640 px, the video card's picture at twice its size)
   python3 -I site/tools/images.py card            site/img/card.png (240 x 240), the picture of the firmware's card in
                                                   The Firmware Hub's catalogue (fmhub.json): the logo, PT/FM's two
-                                                  names and tracker rows in the engines' colours, drawn in the FM-1's
-                                                  own fonts and colours: not a real screen
+                                                  names, tracker rows in the engines' colours and the version
+                                                  (fw/VERSION: made again at every release), drawn in the FM-1's own
+                                                  fonts and colours: not a real screen
 """
 import sys
 from pathlib import Path
@@ -98,24 +99,28 @@ def text(im, font, x, y, s, colour, scale=1):
 
 def card():
     """240 x 240, the FM-1's own fonts and colours: PT/FM five times Terminus 8x16 in the start screen's letter colours
-    on a deep-blue shadow; POCKET TRACKER / FUSION MACHINE in Terminus 12x24 bold; three tracker rows, a column an
-    engine in its colour (DX7, JUNO-106, TB-303, SAMPLER, FUSION, CHIP), the middle one on the cursor's band; BY HITOSU"""
+    on a deep-blue shadow; under it VERSION and fw/VERSION's number in Terminus 12x24 bold, yellow (the hub's own
+    version line can lag behind: made again at every release); POCKET TRACKER / FUSION MACHINE in Terminus 12x24 bold;
+    three tracker rows, a column an engine in its colour (DX7, JUNO-106, TB-303, SAMPLER, FUSION, CHIP), the middle one
+    on the cursor's band; BY HITOSU"""
     s16 = glyphs(SITE.parent / "assets" / "fonts" / "ter-u16n.bdf")
     b24 = glyphs(SITE.parent / "assets" / "fonts" / "ter-u24b.bdf")
     im = Image.new("RGB", (240, 240), (0, 0, 0))
     for i, (ch, colour) in enumerate(zip("PT/FM", CARD_LOGO)):
-        text(im, s16, 20 + 40 * i + 4, 10 + 4, ch, CARD_DEEP, 5)          # (the shadow, a pixel of 5 down and right)
+        text(im, s16, 20 + 40 * i + 4, 3 + 4, ch, CARD_DEEP, 5)           # (the shadow, a pixel of 5 down and right)
     for i, (ch, colour) in enumerate(zip("PT/FM", CARD_LOGO)):
-        text(im, s16, 20 + 40 * i, 10, ch, colour, 5)
+        text(im, s16, 20 + 40 * i, 3, ch, colour, 5)
+    line = "VERSION " + (SITE.parent / "fw" / "VERSION").read_text().strip()
+    text(im, b24, (240 - 12 * len(line)) // 2, 81, line, CARD_LOGO[2])     # (22 px clear above and below its ink)
     for k, line in enumerate(("POCKET TRACKER", "FUSION MACHINE")):
-        text(im, b24, (240 - 12 * len(line)) // 2, 100 + 26 * k, line, CARD_WHITE)
-    im.paste(CARD_BAND, (0, 180, 240, 196))                                 # the cursor's row
+        text(im, b24, (240 - 12 * len(line)) // 2, 118 + 24 * k, line, CARD_WHITE)
+    im.paste(CARD_BAND, (0, 186, 240, 202))                                 # the cursor's row
     for r, row in enumerate(CARD_ROWS):
         x = 28
         for c, cell in enumerate(row.split()):
             colour = CARD_DIM if cell == "---" else CARD_GREY if cell == "===" else CARD_ENGINES[c]
-            x = text(im, s16, x, 164 + 16 * r, cell + " ", colour)
-    text(im, s16, (240 - 8 * 9) // 2, 218, "BY HITOSU", CARD_GREY)
+            x = text(im, s16, x, 170 + 16 * r, cell + " ", colour)
+    text(im, s16, (240 - 8 * 9) // 2, 222, "BY HITOSU", CARD_GREY)
     dest = SITE / "img" / "card.png"
     im.save(dest, optimize=True)
     print(dest, dest.stat().st_size, "B")

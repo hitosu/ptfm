@@ -4,7 +4,7 @@
  * current song's order of patterns, 8 a line. EDIT on a song moves the cursor into its order. */
 (function () {
     "use strict";
-    const D = PTFM.draw, F = D.F, M = PTFM.model, U = PTFM.ui, B = U.B, E = U.E, P = PTFM.player;
+    const D = PTFM.draw, F = D.F, M = PTFM.model, U = PTFM.ui, B = U.B, E = U.E, P = PTFM.player, A = PTFM.act;
     const Y0 = U.BODY_Y, LIST = 7;
     let order = false, pos = 0, clip = null, picked = false;
 
@@ -20,8 +20,14 @@
         if (P.playing && P.playingSong() === U.song && h) return h.pos;
         return k ? U.clamp(k.pos, 0, s.order.length - 1) : 0;
     }
-    function rename(s) {
-        U.textEntry("SONG NAME", s.name, 16, B.EDIT, name => { if (name != null) U.edit(() => { s.name = name || "NO NAME"; }); });
+    function rename(s) {                                 /* SONG_RENAME: the name in 16 B, 0 after it */
+        const i = U.song;
+        U.textEntry("SONG NAME", s.name, 16, B.EDIT, name => {
+            if (name == null) return;
+            const a = [i];
+            for (let k = 0; k < 16; k++) a.push(k < name.length ? name.charCodeAt(k) & 255 : 0);
+            A.act(A.SONG_RENAME, a);
+        });
     }
     /* MOVE: the songs take the numbers of the places they land on (in place: one edit); the player's song numbers follow.
      * Nothing else renumbers a song */
@@ -31,38 +37,46 @@
         P.songsRemap(n => { const k = after.indexOf(before[nums.indexOf(n)]); return k < 0 ? null : nums[k]; });
     }
     const placeOf = n => M.songNums().indexOf(n);        /* a song's place in the list */
+    const moved = (from, at) => {                        /* the list with the song at place from put at place at */
+        const before = M.songList(), s = before[from], others = before.filter(x => x !== s);
+        others.splice(at, 0, s);
+        return others;
+    };
+    /* the properties as FIELD_SETs of the song's record bytes: 12 TEMPO (2 B), 14 TICKS A ROW, 15 ROWS A BEAT, 16 SWING,
+     * 17 AT THE END (bit 0: STOP), 18 LOOP FROM (within the order) */
+    const PROP = { 12: "tempo", 14: "ticks", 15: "rpb", 16: "swing", 18: "loopFrom" };
+    const propOf = (s, f) => f === 17 ? +(s.atEnd === "STOP") : s[PROP[f]];
+    const propLo = f => f === 12 ? M.TEMPO_MIN : f === 14 || f === 15 ? 1 : f === 16 ? 50 : 0;
+    const propHi = (s, f) => f === 12 ? M.TEMPO_MAX : f === 14 ? 31 : f === 15 ? 16 : f === 16 ? 75 : f === 17 ? 1
+                           : Math.max(0, s.order.length - 1);
+    function prop(i, f, d) {                             /* turned by d, clamped (the same value: skipped) */
+        const s = M.state.songs[i];
+        if (s) A.field(A.REC.SONG, i, A.AF.PROPS, f, U.clamp(propOf(s, f) + d, propLo(f), propHi(s, f)));
+    }
     let propsO = null, propsSong = -1;            /* the properties overlay open: its song's timing is being edited */
     function props() {
-        const s = song();
-        propsSong = U.song;
-        propsO = U.props("SONG " + M.hex(U.song) + " PROPERTIES", [
-            { name: "NAME", get: () => s.name, edit: () => rename(s) },          /* EDIT types it, as everywhere */
-            { name: "TEMPO", get: () => M.hex(s.tempo) + " (" + M.bpm(s) + " BPM)",
-              change: (d, c) => U.edit(() => { s.tempo = U.clamp(s.tempo + d * (c ? 10 : 1), M.TEMPO_MIN, M.TEMPO_MAX); }) },
-            { name: "TICKS A ROW", get: () => String(s.ticks), change: d => U.edit(() => { s.ticks = U.clamp(s.ticks + d, 1, 31); }) },
-            { name: "ROWS A BEAT", get: () => String(s.rpb), change: d => U.edit(() => { s.rpb = U.clamp(s.rpb + d, 1, 16); }) },
-            { name: "SWING", get: () => s.swing + " %", change: (d, c) => U.edit(() => { s.swing = U.clamp(s.swing + d * (c ? 5 : 1), 50, 75); }) },
-            { name: "AT THE END", get: () => s.atEnd, change: () => U.edit(() => { s.atEnd = s.atEnd === "LOOP" ? "STOP" : "LOOP"; }) },
-            { name: "LOOP FROM", get: () => "POSITION " + M.hex(s.loopFrom),
-              change: d => U.edit(() => { s.loopFrom = U.clamp(s.loopFrom + d, 0, Math.max(0, s.order.length - 1)); }) },
+        const i = U.song, s = () => M.state.songs[i] || M.newSong();   /* (looked up each time: REVERT replaces it) */
+        propsSong = i;
+        propsO = U.props("SONG " + M.hex(i) + " PROPERTIES", [
+            { name: "NAME", get: () => s().name, edit: () => rename(s()) },      /* EDIT types it, as everywhere */
+            { name: "TEMPO", get: () => M.hex(s().tempo) + " (" + M.bpm(s()) + " BPM)", change: (d, c) => prop(i, 12, d * (c ? 10 : 1)) },
+            { name: "TICKS A ROW", get: () => String(s().ticks), change: d => prop(i, 14, d) },
+            { name: "ROWS A BEAT", get: () => String(s().rpb), change: d => prop(i, 15, d) },
+            { name: "SWING", get: () => s().swing + " %", change: (d, c) => prop(i, 16, d * (c ? 5 : 1)) },
+            { name: "AT THE END", get: () => s().atEnd,
+              change: () => { if (M.state.songs[i]) A.field(A.REC.SONG, i, A.AF.PROPS, 17, 1 - propOf(s(), 17)); } },
+            { name: "LOOP FROM", get: () => "POSITION " + M.hex(s().loopFrom), change: d => prop(i, 18, d) },
         ], B.GLO);
     }
     /* SEL, MOVE: the song floats; SELECT shows it at its new place, SEL puts it down, HOME takes it back. Nothing
      * refers to songs, so no question */
     let mv = null;
-    const placed = () => {                               /* the list with the song afloat put at mv.at */
-        const before = M.songList(), s = before[mv.from];
-        const others = before.filter(x => x !== s);
-        others.splice(mv.at, 0, s);
-        return others;
-    };
+    const placed = () => moved(mv.from, mv.at);         /* the list with the song afloat put at mv.at */
     const listed = () => mv ? placed() : M.songList();
-    function putDown() {
-        const { from, at } = mv, after = placed(), to = M.songNums()[at];
+    function putDown() {                                 /* SONG_MOVE: the song, the one at its new place */
+        const nums = M.songNums(), a = [nums[mv.from], nums[mv.at]];
         mv = null;
-        if (at === from) return;
-        U.edit(() => { relist(after); U.song = to; });
-        U.toast("SONG MOVED TO " + M.hex(to));
+        if (a[0] !== a[1]) A.act(A.SONG_MOVE, a);
     }
     /* REVERT (specs/ui/saving.md#revert): the song as saved, its record whole (its order, name, properties, mixer and
      * FX setup; not its patterns: each is the EDITOR's to revert); what plays hears it at once */
@@ -82,45 +96,26 @@
         if (P.held()) items.push("UNLOAD SONG");         /* (a song held: the keys back on the keys' song) */
         if (s && M.unsavedThing("song", i)) items.push("REVERT");
         U.menu("songs", label, items, a => {
-            if (a === "UNLOAD SONG") { P.unload(); return; }
+            if (a === "UNLOAD SONG") { A.act(A.UNLOAD_SONG); return; }
             if (a === "REVERT") { revertSong(); return; }
-            const all = M.state.songs, gone = () => U.toast("NO FREE SONG NUMBER");
+            const gone = () => U.toast("NO FREE SONG NUMBER");
             /* (song FE is the keys': the user's end at FD) */
             if ((a === "NEW" || (a === "CLONE" && s)) && M.freeSong() < 0) { gone(); return; }
             /* NEW: its first pattern picked first (NEW SONG STARTS WITH), or a new empty one, 8 x 64 at the first free
              * number; the song at the smallest number free */
             if (a === "NEW") U.patternList("NEW SONG STARTS WITH", U.pattern, n => {
-                const free = n === "NEW" ? M.freePattern() : n, num = M.freeSong();
+                const num = M.freeSong(), free = n === "NEW" ? M.freePattern() : 0xFF;
                 if (num < 0) { gone(); return; }
                 if (free < 0) { U.toast("NO FREE PATTERN"); return; }
-                U.edit(() => {
-                    if (n === "NEW") M.state.patterns[free] = M.newPattern(free, 8, 64);
-                    all[num] = Object.assign(M.newSong(), { order: [free] });
-                    U.song = num;
-                });
+                A.act(A.SONG_NEW, [n === "NEW" ? 0xFF : n, num, free]);   /* (a new pattern: FF, then the number it takes) */
             }, B.SEL, { plus: true });
             if (!s) return;
-            if (a === "CLONE") U.edit(() => {            /* a copy, at the smallest number free */
-                const c = structuredClone(s), num = M.freeSong();
-                c.name = (s.name.slice(0, 12) + " 2").trim();
-                all[num] = c;
-                U.song = num;
-            });
+            if (a === "CLONE") A.act(A.SONG_CLONE, [i, M.freeSong()]);   /* a copy, at the smallest number free */
             if (a === "DELETE") {                            /* (ITS PATTERNS TOO, ticked at first: the song's own) */
                 const own = M.songOwn(s), k = own.items.length;
                 const rows = [{ name: "ITS PATTERNS TOO", count: k, on: k > 0, note: k ? k + "  " + M.kb(own.bytes) : "NONE" }];
                 U.checklist("DELETE SONG " + M.hex(i) + "?", rows, ["DELETE", "KEEP"], (x, rs) => {
-                    if (x !== "DELETE") return;
-                    const np = rs[0].on ? k : 0;
-                    const ok = U.edit(() => {
-                        const at = placeOf(i);
-                        M.state.songs[i] = null;         /* (its number free: the others keep theirs) */
-                        P.songsRemap(n => n === i ? null : n);
-                        const ns = M.songNums();
-                        U.song = ns.length ? ns[U.clamp(at, 0, ns.length - 1)] : 0;
-                        if (np) for (const p of own.items) M.state.patterns[p.n] = null;
-                    });
-                    if (ok && np) U.toast("SONG " + M.hex(i) + " DELETED, " + (np === 1 ? "1 PATTERN TOO" : np + " PATTERNS TOO"));
+                    if (x === "DELETE") A.act(A.SONG_DELETE, [i, rs[0].on ? 1 : 0]);
                 }, null, { sub: s.name, foot: own.shared ? own.shared + " SHARED WITH OTHER SONGS STAY" : "", bare: true });
             }
             if (a === "MOVE") { mv = { from: placeOf(i), at: placeOf(i) }; U.toast("SELECT MOVES IT, SEL PUTS IT DOWN"); }
@@ -130,10 +125,17 @@
     /* the order's edit session (specs/ui/controls.md): HOME puts the order back as it was at EDIT, and
      * drops a pattern cloned meanwhile (looked up each time: REVERT replaces the model's objects) */
     let sess = null;
-    function keepOrder() {
-        const i = U.song;
+    function keepOrder(i = U.song) {
         sess = U.session();
         sess.add("order", () => M.state.songs[i] && M.state.songs[i].order, v => { if (M.state.songs[i]) M.state.songs[i].order = v; });
+    }
+    /* a change of the order at the cursor (SONG_ORDER); AFTER: the cursor onto it. False: not made */
+    function orderEdit(op, pat = 0) {
+        const n = song().order.length;
+        if (A.act(A.SONG_ORDER, [U.song, op, pos, pat & 255])) return false;
+        if (op === A.SO.AFTER && n) pos++;
+        if (op === A.SO.REMOVE) pos = U.clamp(pos, 0, Math.max(0, song().order.length - 1));
+        return true;
     }
     function editPattern() {
         const s = song();
@@ -152,28 +154,169 @@
             if (a === "NEW PATTERN") {                   /* an empty one, the size of the one here, after it */
                 const free = M.freePattern(), here = M.pattern(s.order[pos]);
                 if (free < 0) { U.toast("NO FREE PATTERN"); return; }
-                sess.add("pattern" + free, () => M.state.patterns[free], v => { M.state.patterns[free] = v; });
-                if (!U.edit(() => {                           /* (not made, the edit memory full: no toast) */
-                    M.state.patterns[free] = M.newPattern(free, here ? here.tracks : 8, here ? here.rows : 64);
-                    if (s.order.length) pos++;
-                    s.order.splice(pos, 0, free);
-                })) return;
+                if (A.act(A.PATTERN_NEW, [free, here ? here.tracks : 8, (here ? here.rows : 64) - 1])) return;   /* (not made, the
+                                                             * edit memory full: no toast) */
+                orderEdit(A.SO.AFTER, free);
                 U.toast("PATTERN " + M.hex(free) + " MADE");
             }
-            if (a === "INSERT") U.edit(() => { s.order.splice(pos, 0, s.order[pos] != null ? s.order[pos] : 0); });
-            if (a === "DELETE") U.edit(() => { s.order.splice(pos, 1); pos = U.clamp(pos, 0, Math.max(0, s.order.length - 1)); });
+            if (a === "INSERT") orderEdit(A.SO.INSERT);
+            if (a === "DELETE") orderEdit(A.SO.REMOVE);
             if (a === "COPY") { clip = s.order[pos]; U.toast("PATTERN " + M.hex(clip) + " COPIED"); }
-            if (a === "PASTE" && clip != null) U.edit(() => { s.order.splice(has ? pos + 1 : 0, 0, clip); if (has) pos++; });
+            if (a === "PASTE" && clip != null) orderEdit(A.SO.AFTER, clip);
             if (a === "CLONE PATTERN") {
                 const free = M.freePattern(), n = s.order[pos], p = M.pattern(n);
                 if (free < 0 || !p) { U.toast("NO FREE PATTERN"); return; }
-                sess.add("pattern" + free, () => M.state.patterns[free], v => { M.state.patterns[free] = v; });
-                if (!U.edit(() => { const c = structuredClone(p); c.n = free; M.state.patterns[free] = c; s.order[pos] = free; })) return;
+                if (A.act(A.PATTERN_CLONE, [n, free])) return;
+                orderEdit(A.SO.SET, free);
                 U.toast(M.hex(n) + " CLONED TO " + M.hex(free));
             }
             if (a === "REVERT") revertSong();
         });
     }
+
+    /* ---- the actions (act.js; none needs the screen): SONGS' list and order, PLAYBACK's step, speed and volume ---- */
+    function songNew(pat, num, f) {                      /* its pattern (FF: a new one, 8 x 64), the numbers it made */
+        if (num !== M.freeSong() || (pat === 0xFF ? f !== M.freePattern() : !M.pattern(pat))) return A.NOTMET;
+        const r = A.res(U.edit(() => {
+            if (pat === 0xFF) M.state.patterns[f] = M.newPattern(f, 8, 64);
+            M.state.songs[num] = Object.assign(M.newSong(), { order: [pat === 0xFF ? f : pat] });
+        }));
+        if (!r) { U.song = num; pos = 0; picked = false; }
+        return r;
+    }
+    function songClone(from, num) {                      /* its name cut to 12, " 2" after it */
+        const s = M.state.songs[from];
+        if (num !== M.freeSong() || !s) return A.NOTMET;
+        const r = A.res(U.edit(() => {
+            const c = structuredClone(s);
+            c.name = s.name.slice(0, 12).replace(/ +$/, "") + " 2";
+            M.state.songs[num] = c;
+        }));
+        if (!r) { U.song = num; pos = 0; picked = false; }
+        return r;
+    }
+    /* MOVE: the songs take the numbers of the places they land on (from, at: places in the list) */
+    function songMove(from, at) {
+        if (from < 0 || at < 0) return A.NOTMET;
+        if (from === at) return A.SKIP;
+        const to = M.songNums()[at], after = moved(from, at);
+        const r = A.res(U.edit(() => { relist(after); U.song = to; }));
+        if (!r) U.toast("SONG MOVED TO " + M.hex(to));
+        return r;
+    }
+    /* DELETE: its own patterns too or not (shared ones stay); a song playing it pauses */
+    function songDelete(i, pats) {
+        const s = M.state.songs[i];
+        if (!s) return A.NOTMET;
+        const own = M.songOwn(s), np = pats ? own.items.length : 0, at = placeOf(i);
+        const r = A.res(U.edit(() => {
+            M.state.songs[i] = null;                     /* (its number free: the others keep theirs) */
+            P.songsRemap(n => n === i ? null : n);
+            if (U.song === i) { const ns = M.songNums(); U.song = ns.length ? ns[U.clamp(at, 0, ns.length - 1)] : 0; }
+            for (let k = 0; k < np; k++) M.state.patterns[own.items[k].n] = null;
+        }));
+        if (r) return r;
+        picked = false;
+        if (np) U.toast("SONG " + M.hex(i) + " DELETED, " + (np === 1 ? "1 PATTERN TOO" : np + " PATTERNS TOO"));
+        return A.OK;
+    }
+    /* SONG_ORDER: SET a position's pattern, INSERT the position doubled, REMOVE it (one stays), AFTER a pattern put in
+     * after it; LOOP FROM kept within the order. An empty order (the playground's model has them): the pattern its
+     * first, at position 0 */
+    function orderDo(i, op, at, pat) {
+        const s = M.state.songs[i];
+        if (op > A.SO.AFTER || !s) return A.NOTMET;
+        const o = s.order.slice(), n = o.length;
+        if (!n) {
+            if (at || op === A.SO.REMOVE) return A.NOTMET;
+            o.push(pat);
+        } else {
+            if (at >= n || (op === A.SO.REMOVE ? n <= 1 : op !== A.SO.SET && n >= 256)) return A.NOTMET;
+            if (op === A.SO.SET) { if (o[at] === pat) return A.SKIP; o[at] = pat; }
+            else if (op === A.SO.REMOVE) o.splice(at, 1);
+            else o.splice(at + (op === A.SO.AFTER), 0, op === A.SO.INSERT ? o[at] : pat);
+        }
+        return A.res(U.edit(() => {
+            s.order.splice(0, s.order.length, ...o);
+            if (s.loopFrom >= o.length) s.loopFrom = o.length - 1;
+        }));
+    }
+    /* PATTERN_NEW, PATTERN_CLONE (made in an order: the order's HOME drops them) */
+    const sessPat = f => { if (sess) sess.add("pattern" + f, () => M.state.patterns[f], v => { M.state.patterns[f] = v; }); };
+    function patNew(f, tr, rows) {
+        if (f !== M.freePattern() || tr < 1 || tr > 16 || rows < 1 || rows > 128) return A.NOTMET;
+        sessPat(f);
+        return A.res(U.edit(() => { M.state.patterns[f] = M.newPattern(f, tr, rows); }));
+    }
+    function patClone(src, f) {
+        const p = M.pattern(src);
+        if (f !== M.freePattern() || !p) return A.NOTMET;
+        sessPat(f);
+        return A.res(U.edit(() => { const c = structuredClone(p); c.n = f; M.state.patterns[f] = c; }));
+    }
+    /* the order's edit mode: EDIT_BEGIN {3, song} its copy kept; EDIT_END {3, kept}: dropped, the order as it was and
+     * the patterns made in it gone */
+    A.edit[A.AE.SONG_ORDER] = (id, p) => {
+        if (id === A.EDIT_BEGIN) {
+            if (!M.state.songs[p[1]]) return A.NOTMET;
+            keepOrder(p[1]);
+            return A.OK;
+        }
+        if (!p[1] && sess) sess.drop();
+        sess = null;
+        return A.OK;
+    };
+    /* a song's properties: FIELD_SET of kind SONG, item AF_PROPS, field the record's byte (number FE: the keys' song,
+     * FX's TEMPO and SWING, heard at once) */
+    A.songField = (num, f, v) => {
+        const keys = num === A.KEYS_SONG, s = keys ? M.state.keys : M.state.songs[num];
+        if (!s || !(f in PROP || f === 17) || v < propLo(f) || v > propHi(s, f)) return A.NOTMET;
+        if (v === propOf(s, f)) return A.SKIP;
+        const r = A.res(U.edit(() => { if (f === 17) s.atEnd = v ? "STOP" : "LOOP"; else s[PROP[f]] = v; }));
+        if (!r && keys) PTFM.audio.fxNow();
+        return r;
+    };
+    A.on.songs = (id, p) => {
+        const held = P.what === "song" || P.what === "loop";   /* (a song or the EDITOR's pattern: PLAYBACK's) */
+        switch (id) {
+        case A.SONG_NEW: return songNew(p[0], p[1], p[2]);
+        case A.SONG_CLONE: return songClone(p[0], p[1]);  /* song, the number it made */
+        case A.SONG_MOVE: return songMove(placeOf(p[0]), placeOf(p[1]));   /* song, the one at its new place */
+        case A.SONG_DELETE: return songDelete(p[0], p[1]);   /* song, its patterns too */
+        case A.SONG_RENAME: {                            /* song, its name (16 B, 0 after it; empty: NO NAME) */
+            const s = M.state.songs[p[0]];
+            if (!s) return A.NOTMET;
+            let nm = "";
+            for (let k = 1; k < 17 && p[k]; k++) nm += String.fromCharCode(p[k]);
+            return A.res(U.edit(() => { s.name = nm || "NO NAME"; }));
+        }
+        case A.SONG_ORDER: return orderDo(p[0], p[1], p[2], p[3]);   /* song, SO_*, the position, a pattern */
+        case A.PATTERN_NEW: return patNew(p[0], p[1], p[2] + 1);   /* the number it made, tracks, rows - 1 */
+        case A.PATTERN_CLONE: return patClone(p[0], p[1]);   /* pattern, the number it made */
+        case A.SONGS_PLAY_MODE:                          /* ONE PLAY, REPEAT SONG, PLAY NEXT: at once on a song playing */
+            if (p[0] > 2) return A.NOTMET;
+            if (p[0] === P.playMode) return A.SKIP;
+            P.playMode = p[0];
+            U.toast(["ONE PLAY", "REPEAT SONG", "PLAY NEXT"][p[0]]);
+            if (P.what === "song") P.holdMode();
+            return A.OK;
+        case A.UNLOAD_SONG: if (!P.held()) return A.NOTMET; P.unload(); return A.OK;
+        case A.SONG_STEP: if (!held) return A.NOTMET; P.step((p[0] << 24 >> 24) > 0 ? 1 : -1); return A.OK;   /* +1 / -1 */
+        case A.SONG_SPEED: {                             /* a share of its TEMPO, x 65536 (3 B) */
+            const q = p[0] | p[1] << 8 | p[2] << 16;
+            if (!held || !q) return A.NOTMET;
+            P.setSpeed(q / 65536);
+            return A.OK;
+        }
+        case A.SONG_VOLUME: {                            /* dB, +6..-24, under: OFF */
+            const db = p[0] << 24 >> 24;
+            if (!held || db > 6) return A.NOTMET;
+            P.setVolume(Math.max(-25, db));
+            return A.OK;
+        }
+        default: return A.NOTMET;
+        }
+    };
 
     const scr = {
         name: "SONGS", group: "MAKE",
@@ -224,40 +367,38 @@
                 let i = Math.max(0, ns.indexOf(sg.order[pos]));     /* (one not among them: from the first, as the
                                                                      * firmware's) */
                 i = U.clamp(i + s * (coarse ? 8 : 1), 0, ns.length - 1);
-                U.edit(() => { sg.order[pos] = ns[i]; });
+                orderEdit(A.SO.SET, ns[i]);
                 U.showKnob("K1 PATTERN", M.hex(ns[i]));
             }
         },
         tap(b) {
             const sg = song();
             if (mv) { if (b === B.SEL) putDown(); return true; }            /* a song afloat: only SEL (and HOME) */
-            if (b === B.EDIT) {
-                if (order) { order = false; sess = null; return true; }            /* keeping the changes */
+            if (b === B.EDIT) {                              /* the order's edit mode: EDIT_BEGIN {3, song}, EDIT_END {3, kept} */
+                if (order) { order = false; A.act(A.EDIT_END, [A.AE.SONG_ORDER, 1]); return true; }   /* keeping the changes */
+                if (!sg || A.act(A.EDIT_BEGIN, [A.AE.SONG_ORDER, U.song])) return true;
                 order = true; pos = startPos();                                    /* (on the box) */
-                keepOrder();
                 return true;
             }
             if (b === B.GLO) { props(); return true; }
             if (b === B.SEQ) {                                                   /* the play mode, round; at once on the songs playing */
-                P.playMode = (P.playMode + 1) % 3;
-                U.toast(["ONE PLAY", "REPEAT SONG", "PLAY NEXT"][P.playMode]);
-                if (P.what === "song") P.holdMode();
+                A.act(A.SONGS_PLAY_MODE, [(P.playMode + 1) % 3]);
                 return true;
             }
             if (b === B.SEL) { order ? orderMenu() : listMenu(); return true; }
             if (b === B.ENV) {
                 U.patternList("PATTERNS", order ? sg.order[pos] : sg.order[0], n => {
-                    if (order) U.edit(() => { if (sg.order.length) sg.order[pos] = n; else sg.order.push(n); });
+                    if (order) orderEdit(A.SO.SET, n);
                     else U.ownAsk(() => { U.pattern = n; U.toast("PATTERN " + M.hex(n) + " FOR THE EDITOR"); });  /* (its warning first) */
                 });
                 return true;
             }
-            if (b === B.LFO && order && sg.order.length) { U.edit(() => { sg.order.splice(pos, 1); pos = U.clamp(pos, 0, Math.max(0, sg.order.length - 1)); }); return true; }
+            if (b === B.LFO && order && sg.order.length) { orderEdit(A.SO.REMOVE); return true; }
             return false;
         },
         back() {
             if (mv) { mv = null; U.toast("NOT MOVED"); return true; }
-            if (order) { sess.drop(); order = false; sess = null; return true; }     /* HOME: dropping them */
+            if (order) { order = false; A.act(A.EDIT_END, [A.AE.SONG_ORDER, 0]); return true; }     /* HOME: dropping them */
             return false;
         },
         footer() {

@@ -129,7 +129,7 @@ static void scan_uses(int skip)                         /* (skip: a song left ou
     for (int i = 0; i < n; i++) {
         rec_cart_t c;
         if (ui_cart_kind(nums[i]) != ENG_FUSION || rec_cart(nums[i], &c)) continue;
-        for (int sl = 0; sl < c.nslots; sl++) { const uint8_t *s = rec_slot(&c, (uint8_t)sl); if (s) set_bit(pat_used, rec_fusion_pattern(s)); }
+        for (int sl = 0; sl < c.nslots; sl++) { const uint8_t *s = rec_slot(&c, (uint8_t)sl, 0); if (s) set_bit(pat_used, rec_fusion_pattern(s)); }
     }
 }
 
@@ -243,7 +243,8 @@ void ui_check_references(void)
         uint16_t src;
         if (rec_cart(nums[i], &c)) continue;
         for (int sl = 0; sl < c.nslots; sl++) {         /* a FUSION's pattern; a favourite's source (FAVORITE FB:07: 0B:05) */
-            const uint8_t *x = rec_slot(&c, (uint8_t)sl);
+            uint8_t xb[REC_SLOT_BUF];
+            const uint8_t *x = rec_slot(&c, (uint8_t)sl, xb);
             if (c.kind == REC_FUSION && x && !ui_pattern_rows(rec_fusion_pattern(x))) add_miss(MS_FUSION, nums[i], sl, rec_fusion_pattern(x), 0, 0);
             if (c.kind == REC_FAV && ui_fav((uint16_t)(nums[i] << 8 | sl), &src) == UI_FAV_MISSING && !old_sampler(src >> 8))
                 add_miss(MS_FAV, nums[i], sl, src >> 8, src & 255, 0);
@@ -278,7 +279,7 @@ static void samples_named(uint8_t *named)
         rec_cart_t c;
         if (ui_cart_kind(nums[i]) != ENG_SAMPLER || rec_cart(nums[i], &c)) continue;
         for (int sl = 0; sl < c.nslots; sl++) {
-            const uint8_t *x = rec_slot(&c, (uint8_t)sl);
+            const uint8_t *x = rec_slot(&c, (uint8_t)sl, 0);
             if (x) { rec_sinst_t si; rec_sampler_inst(x, &si); set_bit(named, si.sample); }
         }
     }
@@ -307,8 +308,9 @@ static void measure(void)
         if (nums[i] >= 0xF0 || rec_cart(nums[i], &c)) continue;
         uint8_t used[32];
         inst_used(nums[i], used);
+        uint8_t xb[REC_SLOT_BUF];
         for (int sl = 0; sl < c.nslots; sl++)
-            if (rec_slot(&c, (uint8_t)sl) && !bit(used, sl)) { counts[2]++; bytes[2] += (uint32_t)rec_slot_size(c.kind); }
+            if (rec_slot(&c, (uint8_t)sl, xb) && !bit(used, sl)) { counts[2]++; bytes[2] += (uint32_t)rec_slot_size(c.kind); }
     }
 }
 static char ck_title[40];
@@ -354,7 +356,8 @@ static void cleaned(int a, ui_check_t *rows)
         if (rows[2].on) inst_used(nums[i], used);
         int changed = 0, kind = ui_cart_kind(nums[i]);
         if (rows[2].on) for (int sl = 0; sl < c.nslots; sl++) {
-            const uint8_t *x = rec_slot(&c, (uint8_t)sl);
+            uint8_t xb[REC_SLOT_BUF];
+            const uint8_t *x = rec_slot(&c, (uint8_t)sl, xb);
             if (!x || bit(used, sl)) continue;
             uint32_t at = rec_slot_at(&c, (uint8_t)sl);
             int size = rec_slot_size(c.kind);

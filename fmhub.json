@@ -1,5 +1,5 @@
 {
-  "what": "A tracker: patterns up to 16 tracks wide play DX7 FM, Juno-106, TB-303 and chip synths, samples and FUSION (a chord, layer or kit on each key), up to 16 voices. A loop station, two DJ decks, effects with punch-ins, automations, velocity keys, MIDI and clock in and out, USB audio.",
+  "what": "A tracker: patterns up to 16 tracks wide play DX7 FM, Juno-106, TB-303 and chip synths, samples and FUSION (a chord, layer or kit on a key), 16 voices. A loop station, DJ decks, effects, punch-ins, automations, MIDI, USB audio. The copy here is old: the latest, 1.3, is on PT/FM's own page.",
   "author": "hitosu",
   "kinds": ["tracker"],
   "play": "https://hitosu.github.io/ptfm/emulator/",

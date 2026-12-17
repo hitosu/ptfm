@@ -53,6 +53,21 @@ int fxt_get(fxt_t *t)
     return 1;
 }
 
+int fxt_of(int kind, int num, fxt_t *t)
+{
+    player_state_t st;
+    ui_song_t s;
+    ui_player_state(&st);
+    memset(t, 0, sizeof *t);
+    t->kind = (uint8_t)kind;
+    if (kind == REC_LOOPS) { t->what = FT_LOOPS; t->plays = st.what == PL_LOOPS; return 1; }
+    if (kind == REC_DJ) { t->what = FT_DJ; t->plays = st.what == PL_DJ; return 1; }
+    if (kind != REC_SONG || !ui_song((uint8_t)num, &s)) return 0;
+    t->what = FT_SONG; t->num = (uint8_t)num;
+    t->plays = (st.what == PL_SONG || st.what == PL_LOOP || st.what == PL_NONE) && st.song == num;
+    return 1;
+}
+
 /* a song's record as stored, and its FX setup's offset in it */
 static const uint8_t *record(const fxt_t *t, uint32_t *len, uint8_t *ver, int *off)
 {
@@ -122,21 +137,6 @@ int fxt_time(const fxt_t *t, int *tempo, int *swing)
     *tempo = p[12] | p[13] << 8;
     *swing = p[16];
     return 1;
-}
-int fxt_set_time(const fxt_t *t, int tempo, int swing, int button)
-{
-    uint32_t len;
-    uint8_t ver;
-    int off;
-    const uint8_t *p = t->what == FT_SONG ? record(t, &len, &ver, &off) : 0;
-    if (!p || len > REC_MAX) { ui_refuse(button); return -1; }
-    if (p != buf) memcpy(buf, p, len);
-    buf[12] = (uint8_t)tempo;
-    buf[13] = (uint8_t)(tempo >> 8);
-    buf[16] = (uint8_t)swing;
-    if (ui_edit_put(t->kind, t->num, t->sub, ver, buf, len)) return -2;
-    player_song_changed(t->num);
-    return 0;
 }
 
 /* ---------------------------------------------------------------- REVERT --- */

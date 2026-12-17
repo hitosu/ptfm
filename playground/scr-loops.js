@@ -23,7 +23,7 @@
  * - RECORD LIVE, SAVE TO / LOAD FROM PATTERN and CONTROL mode's mutes and solos work on the loops as they are. */
 (function () {
     "use strict";
-    const D = PTFM.draw, F = D.F, M = PTFM.model, U = PTFM.ui, B = U.B, E = U.E, P = PTFM.player;
+    const D = PTFM.draw, F = D.F, M = PTFM.model, U = PTFM.ui, B = U.B, E = U.E, P = PTFM.player, A = PTFM.act;
     const Y0 = U.BODY_Y;
     const GRIDS = [["1/16", 4], ["1/16T", 6], ["1/32", 8]];
     const LS = () => M.state.loops, list = () => LS().list;
@@ -69,6 +69,13 @@
     const lengthText = rows => rows % barRows() === 0 ? barsText(rows / barRows())
                              : rows % LS().rpb === 0 ? rows / LS().rpb + (rows === LS().rpb ? " BEAT" : " BEATS") : rows + " ROWS";
     const playingHere = () => P.playing && P.what === "loops";
+    /* the play position (P.kept.loops.row) within the length: where PLAY starts, an action's row */
+    const playPos = () => { const n = Math.max(1, LS().rows); return (((P.kept.loops.row || 0) % n) + n) % n; };
+    /* FIELD_SET of LOOPS (act.js; kind REC_LOOPS): QUANTIZE, MONO LEGATO as the firmware numbers them (LQ_*, LG_*); a mixer
+     * field's number (M.MIX_ROWS' order); LOOPS_PROPS (and KEYS_MODE); a loop's SHIFT, round the length */
+    const QL = ["ROW", "2 ROWS", "3 ROWS", "4 ROWS", "REAL TIME"], LG = ["GLIDE", "JUMP", "LEGATO"], MIXF = M.MIX_ROWS.map(r => r.k);
+    const prop = (f, v) => A.field(A.REC.LOOPS, 0, A.AF.PROPS, f, v);
+    const shiftTo = (i, v) => { const n = Math.max(1, LS().rows); return A.field(A.REC.LOOPS, 0, i, A.AF.LOOP_SHIFT, ((v % n) + n) % n); };
     /* a loop's cut (specs/ui/screens/loops.md#cut), 0 none */
     const cutOf = L => M.loopCut(L, LS().rows);
     /* the stage's own rows (specs/ui/screens/loops.md#cut): over a cut loop (the selected one) its window's, the loops'
@@ -170,6 +177,9 @@
     const name = i => "LOOP " + M.hex(i);
     const isNote = c => !!c && c.note != null && c.note !== M.OFF;
     const cmdOf = (c, code, sub) => { const x = c.cmds.find(y => y.c === code && (sub == null || y.v >> 4 === sub)); return x ? x.v : null; };
+    /* a playback's note: its velocity as recorded (-1: the key's own, U.keyVol) */
+    let velPlay = -1;
+    const keyVol = n => velPlay >= 0 ? velPlay : U.keyVol(n);
     /* a change of the loops refused: while counting in */
     function refused(btn) {
         if (P.countingIn()) { U.refuse(btn); return true; }
@@ -393,7 +403,7 @@
         if (mono && st.cells && usedLanes(st.cells) > 1) st.cells = monoOf(st.cells);   /* (a POLY stage overdubbed in MONO: as it plays) */
         st.cells = stageCells().slice();
         const cells = st.cells;
-        const cell = Object.assign(M.newCell(m, null, U.keyVol(n)), { wp: pass });   /* (the key's volume: U.keyVol) */
+        const cell = Object.assign(M.newCell(m, null, keyVol(n)), { wp: pass });   /* (the key's volume: U.keyVol) */
         if (delay) cell.cmds.push({ c: 0x0E, v: 0xD0 | delay });
         let slide = false;
         if (mono) {
@@ -639,10 +649,10 @@
      * an arm ends with it. An empty stage: REC blinks; stopped, it arms (again: disarms). True: a job done */
     function recPress() {
         if (lp.adj) { U.refuse(B.REC); return false; }
-        if (stageHas()) return send();
+        if (stageHas()) return A.act(A.STAGE_TO_LOOP, [selLoop() ? lp.sel : 0xFF, list().length]) === A.OK;
         if (playingHere()) { U.refuse(B.REC); U.toast("THE STAGE IS EMPTY"); return false; }
-        if (lp.arm) { lp.arm = null; U.toast("CANCELLED"); return true; }
-        lp.arm = { wait: true };
+        if (lp.arm) { A.act(A.DISARM); return true; }
+        A.act(A.ARM, [playPos()]);
         return true;
     }
     /* what REC writes from the stage: what was heard. No wrap for the notes played onto it (an overdub's cell, wp: one
@@ -670,25 +680,28 @@
         for (const c of cells) if (c) { delete c.wp; delete c.sub; }
         return cells;
     }
-    function send() {                                      /* (true: sent) */
-        if (U.saving) { U.refuse(B.REC); U.toast("STAGE NOT WRITTEN: STORAGE BUSY"); return false; }
+    function sendDo(to, made) {                            /* STAGE_TO_LOOP: loop to, or 0xFF + NEW LOOP (made: the number it
+                                                            * makes) */
+        const n0 = list().length;
+        if ((to === 0xFF ? n0 >= M.LOOPS_MAX || made !== n0 : to >= n0) || !stageHas()) return A.NOTMET;
+        if (U.saving) { U.refuse(B.REC); U.toast("STAGE NOT WRITTEN: STORAGE BUSY"); return A.NOTMET; }
         stopWriting();                                     /* (the keys down: their notes' ends on the stage first) */
+        if (lp.sel !== (to === 0xFF ? n0 : to)) { lp.sel = to === 0xFF ? n0 : to; syncSel(); }
         fitStage();
         const j = LS(), rows = j.rows, i = tgt(), L = selLoop(), mono = isMono(), inst = U.inst, was = st.cells;
         const marked = c => c && Object.assign(M.copyCell(c), c.wp != null ? { wp: c.wp } : {});   /* (an overdub's mark kept for sentCells) */
         const cells = sentCells(mono ? monoOf(st.cells) : st.cells.map(marked), rows);
         const lanes = mono ? 1 : usedLanes(cells);
         /* (a loop past its 3,800 B: the ends at the line added to a full stage) */
-        if (streamOf(cells) > STAGE_MOST) { U.refuse(B.REC); U.toast("THE STAGE IS FULL"); return false; }
+        if (streamOf(cells) > STAGE_MOST) { U.refuse(B.REC); U.toast("THE STAGE IS FULL"); return A.NOTMET; }
         st.cells = null;                                   /* (its room the loop's now, not counted twice) */
         if (L) {
-            if (!U.edit(() => Object.assign(L, { inst, mono, lanes, base: rows, repeats: 1, cells, shift: 0 }))) { st.cells = was; return false; }
+            if (!U.edit(() => Object.assign(L, { inst, mono, lanes, base: rows, repeats: 1, cells, shift: 0 }))) { st.cells = was; return A.FULL; }
             U.toast("STAGE INTO " + name(i));
         } else {
-            if (j.list.length >= M.LOOPS_MAX) { st.cells = was; U.refuse(B.REC); return false; }
             const nl = { inst, col: nextCol(), mono, lanes, base: rows, repeats: 1, muted: false, soloed: false, cells, shift: 0, cut: 0 };
             /* (its mix NEW's; NEW then the defaults again) */
-            if (!U.edit(() => { j.mixer[j.list.length] = Object.assign({}, nw()); j.list.push(nl); syncMix(j); })) { st.cells = was; return false; }
+            if (!U.edit(() => { j.mixer[j.list.length] = Object.assign({}, nw()); j.list.push(nl); syncMix(j); })) { st.cells = was; return A.FULL; }
             newReset();
             lp.sel = topSel();                              /* (+ NEW LOOP again) */
             P.mutesChanged();
@@ -701,19 +714,20 @@
         st.off = true;                                     /* (off till REC or ARP turns it on) */
         syncSel();
         PTFM.audio.changed();
-        return true;
+        return A.OK;
     }
+
     /* EDIT: the selected loop copied onto the stage as it is heard (its repeats written out, a note off where it rests or
      * a repeat is cut, its SHIFT applied), in place of what the stage held, and its sound (instrument, MONO / POLY) made
      * the current one, as ENV held does; the stage on, if it was off; OVERDUB, so the line keeps them; the loop silent at
      * once (the stage holds notes). On + NEW LOOP the stage's clear; a stage it would not fit: refused, saying why */
-    function editFill() {
-        const L = selLoop(), j = LS(), rows = j.rows;
-        if (!L) { stageClear(B.EDIT); return; }
-        if (refused(B.EDIT)) return;
+    function fillDo(i) {                                   /* STAGE_FROM_LOOP */
+        const L = list()[i], j = LS(), rows = j.rows;
+        if (!L || P.countingIn()) return A.NOTMET;
         const cells = asHeard(L, rows), why = stageRefusal(cells);
-        if (why) { U.refuse(B.EDIT); U.toast(why); return; }
+        if (why) { U.refuse(B.EDIT); U.toast(why); return A.NOTMET; }
         stopWriting();
+        if (lp.sel !== i) { lp.sel = i; syncSel(); }
         P.lpStageMute();
         U.setInst(L.inst);
         if (!!j.nextMono !== !!L.mono) U.edit(() => { j.nextMono = !!L.mono; });
@@ -724,28 +738,37 @@
         st.over = false;
         syncSilent();                                      /* (the stage holds its notes: the loop silent at once) */
         M.version++;
-        U.toast(name(lp.sel) + " ON THE STAGE");
+        U.toast(name(i) + " ON THE STAGE");
+        return A.OK;
     }
+    function editFill() {
+        if (!selLoop()) { stageClear(B.EDIT); return; }
+        if (!refused(B.EDIT)) A.act(A.STAGE_FROM_LOOP, [lp.sel]);
+    }
+
     /* the stage's clear (EDIT held, EDIT's tap on + NEW LOOP, SEL's CLEAR STAGE): emptied, the selected loop heard again,
      * and on, as EDIT on a loop leaves it. Already empty: off, it just turns on; on, b blinks. Refused during a count-in */
-    function stageClear(b) {
-        if (refused(b)) return;
+    function stageClearDo() {                              /* STAGE_CLEAR */
+        if (P.countingIn()) return A.NOTMET;
         if (stageHas()) {
             clearStage();
             st.off = false;
             syncSilent();
             U.toast("STAGE CLEARED");
-        } else if (st.off) stageSwitch();
-        else U.refuse(b);
+            return A.OK;
+        }
+        if (!st.off) return A.SKIP;
+        stageSwitch();
+        return A.OK;
     }
+    function stageClear(b) { if (!refused(b) && A.act(A.STAGE_CLEAR) === A.SKIP) U.refuse(b); }
     /* REC with the stage off (not in ADJUST): the stage on, nothing sent; the loops stopped, armed at once as REC arms on
      * an empty stage, whatever the stage holds (STAGE ON: ARMED: a key or PLAY starts them writing); playing, the keys
      * write from there (STAGE ON) */
     function stageOnRec() {
-        st.off = false;
-        syncSilent();
+        A.act(A.STAGE_POWER, [1]);
         if (playingHere()) U.toast("STAGE ON");
-        else { lp.arm = { wait: true }; U.toast("STAGE ON: ARMED"); }
+        else { A.act(A.ARM, [playPos()]); U.toast("STAGE ON: ARMED"); }
         M.version++;
     }
     /* ARP's tap: the stage off and on (STAGE OFF, STAGE ON), on the screen whatever else is going on (REC with it off:
@@ -787,7 +810,7 @@
         const cur = l >= 0;
         if (l < 0) l = ol.findIndex(e => !e);
         if (l < 0) { l = st.onext; st.onext = (l + 1) % OFF_LANES; }
-        const lane = 4 + l, cell = M.newCell(m, null, U.keyVol(n));
+        const lane = 4 + l, cell = M.newCell(m, null, keyVol(n));
         if (cur && j.legato !== "JUMP") {
             if (M.instType(U.inst) === "TB303") P.lpSlide(P.LP_NOW, lane);
             else cell.cmds.push(j.legato === "LEGATO" ? { c: 0xD3, v: 0 } : { c: 0x03, v: 0x20 });   /* (LEG; a glide, 2 semitones a tick) */
@@ -832,8 +855,8 @@
         P.lpNote(P.LP_NOW, 4 + l, M.newCell(M.OFF, null, null), 0, -1, n);
     }
     /* the keys down while the stage is off, ended at once (leaving LOOPS, FX taking the keys); the counter stays */
-    function offKeysEnd() {
-        st.ol.forEach(e => { if (e) offKeyUp(e.n); });
+    function offKeysEnd() {                                /* (each a LOOPS_NOTE_OFF) */
+        st.ol.forEach(e => { if (e) A.act(A.LOOPS_NOTE_OFF, [e.n]); });
     }
     /* PLAY (or a note, armed): the loops from the cursor (t0: when), their passes counted afresh */
     function startPlay(t0) {
@@ -1322,44 +1345,63 @@
     };
 
     /* --------------------------------------------------------- mutes and solos --- */
-    /* a solo, one loop at a time: loop i soloed alone, the others' solos off; on a soloed loop, its solo off. At once, or
-     * (atBar, the loops playing) at the next bar line, every solo that changes waiting with it; held again calling the
-     * waits off */
-    function soloOne(i, atBar) {
-        const ls = list(), on = !ls[i].soloed, word = on ? " SOLO" : " SOLO OFF";
-        const flip = ls.map((l, j) => j === i || (on && l.soloed));      /* (the loops whose solo changes) */
-        const dropWaits = () => { for (const k of [...lp.pend.keys()]) if (k.endsWith("/solo")) lp.pend.delete(k); };
+    /* SOLO of LOOPS: loop i soloed alone (on), the others' solos off; off, its solo off. At once, or (atBar, the loops
+     * playing) at the next bar line, every solo that changes waiting with it; one waiting there called off by its way
+     * back */
+    function soloSet(i, on, atBar) {
+        const ls = list(), word = on ? " SOLO" : " SOLO OFF";
+        if (!ls[i]) return A.NOTMET;
+        const flip = ls.map((l, j) => !!l.soloed !== (on ? j === i : j !== i && !!l.soloed));   /* (the loops whose solo changes) */
+        const waits = [...lp.pend].filter(([k]) => k.endsWith("/solo"));
+        const dropWaits = () => { for (const [k] of waits) lp.pend.delete(k); };
         if (atBar && playingHere()) {
             const was = lp.pend.has(i + "/solo");
+            if (!was && !flip.some(Boolean)) return A.SKIP;
             dropWaits();
-            if (was) return;
+            if (was) return A.OK;
             flip.forEach((f, j) => { if (f) lp.pend.set(j + "/solo", { i: j, kind: "solo", due: false }); });
             U.toast(name(i) + word + " AT THE BAR");
-            return;
+            return A.OK;
         }
+        if (!flip.some(Boolean) && !waits.length) return A.SKIP;
         dropWaits();
-        U.edit(() => { ls.forEach((l, j) => { if (flip[j]) l.soloed = !l.soloed; }); });
+        if (flip.some(Boolean) && !U.edit(() => { ls.forEach((l, j) => { if (flip[j]) l.soloed = !l.soloed; }); })) {
+            for (const [k, p] of waits) lp.pend.set(k, p);
+            return A.FULL;
+        }
         P.mutesChanged();
         U.toast(name(i) + word);
+        return A.OK;
     }
-    /* loop i's mute (or solo: soloOne) switched: at once, or (atBar, the loops playing) at the next bar line, held again
-     * calling the wait off */
+    /* MUTE of LOOPS: at once, or (atBar, the loops playing) at the next bar line, one waiting there called off by its way
+     * back */
+    function muteSet(i, on, atBar) {
+        const L = list()[i], k = i + "/mute", word = on ? " MUTED" : " ON";
+        if (!L) return A.NOTMET;
+        if (atBar && playingHere()) {
+            const was = lp.pend.has(k);
+            if ((!!L.muted !== was) === on) return A.SKIP;   /* (as it will be at the bar already) */
+            if (was) { lp.pend.delete(k); return A.OK; }
+            lp.pend.set(k, { i, kind: "mute", due: false });
+            U.toast(name(i) + word + " AT THE BAR");
+            return A.OK;
+        }
+        const keep = lp.pend.get(k);
+        if (!!L.muted === on && !keep) return A.SKIP;
+        lp.pend.delete(k);
+        if (!!L.muted !== on && !U.edit(() => { L.muted = on; })) { if (keep) lp.pend.set(k, keep); return A.FULL; }
+        P.mutesChanged();
+        U.toast(name(i) + word);
+        return A.OK;
+    }
+    /* loop i's mute or solo switched (MUTE of LOOPS: p[2] on, bit 1 at the bar; SOLO's p[1] bit 6 off, bit 7 at the bar):
+     * at once, or (atBar, the loops playing) at the next bar line, held again calling the wait off */
     function toggle(i, kind, atBar) {
         const L = list()[i];
         if (!L) return;
-        if (kind === "solo") { soloOne(i, atBar); return; }
-        const k = i + "/" + kind, on = kind === "mute" ? !L.muted : !L.soloed;
-        const word = kind === "mute" ? (on ? " MUTED" : " ON") : on ? " SOLO" : " SOLO OFF";
-        if (atBar && playingHere()) {
-            if (lp.pend.has(k)) { lp.pend.delete(k); return; }
-            lp.pend.set(k, { i, kind, due: false });
-            U.toast(name(i) + word + " AT THE BAR");
-            return;
-        }
-        lp.pend.delete(k);
-        U.edit(() => { if (kind === "mute") L.muted = on; else L.soloed = on; });
-        P.mutesChanged();
-        U.toast(name(i) + word);
+        const w = !!atBar && playingHere();
+        if (kind === "solo") A.act(A.SOLO, [A.AT.LOOPS, i | (L.soloed ? 0x40 : 0) | (w ? 0x80 : 0)]);
+        else A.act(A.MUTE, [A.AT.LOOPS, i, (!!L.muted !== (w && lp.pend.has(i + "/mute")) ? 0 : 1) | (w ? 2 : 0)]);
     }
     function applyPend(k, t) {
         const p = lp.pend.get(k), L = p && list()[p.i];
@@ -1375,18 +1417,33 @@
         lp.pend.clear();
         for (const p of was) if (p.i !== i) { const q = Object.assign({}, p, { i: p.i > i ? p.i - 1 : p.i }); lp.pend.set(q.i + "/" + q.kind, q); }
     }
-    /* SOLO -> MUTE (CONTROL's GLO, HOME's SEQ): the solos become mutes, at once (every loop not soloed muted, no solo), as
-     * heard; the waits dropped. No solo yet: only the solos waiting for the bar line called off. True: the edit memory
-     * refused (its message; the solos kept) */
-    function solosMute() {
+    /* SOLO -> MUTE (CONTROL's GLO, HOME's SEQ; SOLOS_TO_MUTES of LOOPS): the solos become mutes, at once (every loop not
+     * soloed muted, no solo), as heard; the waits dropped. No solo yet: only the solos waiting for the bar line called off */
+    function solosToMutes() {
         if (!list().some(l => l.soloed)) {
-            for (const k of [...lp.pend.keys()]) if (k.endsWith("/solo")) lp.pend.delete(k);
-            return false;
+            const w = [...lp.pend.keys()].filter(k => k.endsWith("/solo"));
+            if (!w.length) return A.SKIP;
+            for (const k of w) lp.pend.delete(k);
+            return A.OK;
         }
-        if (!U.edit(() => { for (const l of LS().list) { l.muted = !l.soloed; l.soloed = false; } })) return true;
+        if (!U.edit(() => { for (const l of LS().list) { l.muted = !l.soloed; l.soloed = false; } })) return A.FULL;
         lp.pend.clear();
         P.mutesChanged();
-        return false;
+        return A.OK;
+    }
+    /* true: the edit memory refused (its message; the solos kept) */
+    const solosMute = () => A.act(A.SOLOS_TO_MUTES, [A.AT.LOOPS]) === A.FULL;
+    /* LOOPS_ALL_ON / _OFF: every loop on (or muted), no solo; the waits dropped */
+    function allOn(off) {
+        const j = LS(), so = () => j.list.every(l => !!l.muted === off && !l.soloed);
+        if (!j.list.length) return A.NOTMET;
+        if (so() && !lp.pend.size) return A.SKIP;
+        lp.pend.clear();
+        const r = so() || U.edit(() => { for (const l of j.list) { l.muted = off; l.soloed = false; } }) ? A.OK : A.FULL;   /* (refused:
+                                                         * its message, the player told what stays) */
+        P.mutesChanged();
+        if (!r) U.toast(off ? "ALL LOOPS OFF" : "ALL LOOPS ON");
+        return r;
     }
     const BLACK_PRINT = ["OP1", "OP2", "OP3", "OP4", "OP5", "OP6", "PIT", "GLO", "MONO", "POLY", ""];
     /* CONTROL mode's keys: white keys the loops (a tap at once, held at the bar line), black keys by their print: OP1-OP5
@@ -1410,24 +1467,17 @@
         const pr = BLACK_PRINT[bi];
         if (bi >= 0 && bi <= 4) {
             const q = M.QUANTIZES[bi];
-            if (j.quantize !== q) U.edit(() => { j.quantize = q; });
+            prop(A.LPF.QUANT, QL.indexOf(q));
             U.toast("QUANTIZE: " + q);
         } else if (pr === "PIT") {                         /* all on, or all off when all are on (the waits dropped) */
             if (!list().length) return;                    /* (no loops: nothing to switch) */
-            const any = list().some(l => l.muted || l.soloed), off = list().length > 0 && !any;
-            lp.pend.clear();
-            const no = (off || any) && !U.edit(() => { for (const l of j.list) { l.muted = off; l.soloed = false; } });   /* (nothing
-                                                               * to change: no edit; refused: its message) */
-            P.mutesChanged();
-            if (!no) U.toast(off ? "ALL LOOPS OFF" : "ALL LOOPS ON");
+            A.act(list().some(l => l.muted || l.soloed) ? A.LOOPS_ALL_ON : A.LOOPS_ALL_OFF);
         } else if (pr === "GLO") {
             if (lp.solo && solosMute()) return;            /* (refused: still SOLO, as heard) */
             lp.solo = !lp.solo;
             U.toast(lp.solo ? "SEQ: SOLO" : "SEQ: MUTE");
         } else if (pr === "MONO" || pr === "POLY") {           /* (the keys' mode: how they play, how REC keeps the stage) */
-            const mono = pr === "MONO";
-            if (j.nextMono !== mono) U.edit(() => { j.nextMono = mono; });
-            checkSetup();
+            prop(A.LPF.KEYS_MONO, pr === "MONO" ? 1 : 0);
             U.toast("KEYS: " + pr);
         }
     }
@@ -1445,11 +1495,19 @@
         const m = U.midi(n), s = lp.song;
         if (m < 12 || m > 127) return;
         if (s && s.state === "armed" && !songStart()) return;
+        const a = [m, U.keyVol(n), n, playPos()];          /* (STAGE_NOTE_ON's; LOOPS_NOTE_ON's its first three) */
         /* (the key's light: from its press, then by its note through its lane, as a key played freely) */
-        if ((st.off || (songOn() && P.lpRestState().on)) && playingHere() && !P.countingIn()) { U.keyLit(n); offKeyDown(n, m); return; }
+        if (songOn() && P.lpRestState().on && playingHere() && !P.countingIn()) { U.keyLit(n); offKeyDown(n, m); return; }
                                                          /* (a song keeping the loops silent: the stage's line stands) */
-        if (lp.arm && !P.countingIn() && !playingHere()) { startPlay(P.time()); U.keyLit(n); recKeyDown(n, m); return; }
-        if (playingHere() && !P.countingIn()) { U.keyLit(n); recKeyDown(n, m); return; }
+        if (st.off && playingHere() && !P.countingIn()) { U.keyLit(n); A.act(A.LOOPS_NOTE_ON, a.slice(0, 3)); return; }
+        if (lp.arm && !P.countingIn() && !playingHere()) {   /* (the first key: PLAY from the play position, its note the
+                                                            * stage's first) */
+            A.act(A.PLAY, [A.AT.LOOPS, playPos(), 0, 0]);
+            U.keyLit(n);
+            A.act(A.STAGE_NOTE_ON, a);
+            return;
+        }
+        if (playingHere() && !P.countingIn()) { U.keyLit(n); A.act(A.STAGE_NOTE_ON, a); return; }
         keysTell();                                        /* (through the mix REC would put the stage in) */
         U.keyOn(n, U.inst);
         lp.free[n] = true;
@@ -1458,8 +1516,8 @@
     /* --------------------------------------------------------------- the knobs --- */
     /* TEMPO (SEL held: by 10) */
     function tempoTurn(s, coarse, quiet) {
-        const j = LS(), t = U.clamp(j.tempo + s * (coarse ? 10 : 1), M.TEMPO_MIN, M.TEMPO_MAX);
-        if (t !== j.tempo) U.edit(() => { j.tempo = t; });
+        const j = LS();
+        prop(A.LPF.TEMPO, U.clamp(j.tempo + s * (coarse ? 10 : 1), M.TEMPO_MIN, M.TEMPO_MAX));
         if (!quiet) U.showKnob("TEMPO", M.hex(j.tempo) + " (" + M.bpm(j) + " BPM)");
     }
     /* VIEW: 1, 2 or 4 bars a screen */
@@ -1479,8 +1537,7 @@
         const k = MIXK[job], j = LS(), L = selLoop();
         if (!k) return;
         const row = L ? j.mixer[lp.sel] : nw(), v = U.clamp(row[k] + s * (coarse ? 16 : 1), 0, k === "pan" ? 255 : 127);
-        if (!L) M.loopsNewSet(k, v);                       /* (heard at once) */
-        else if (v !== row[k]) U.edit(() => { row[k] = v; });
+        A.field(A.REC.LOOPS, 0, L ? lp.sel : A.AF.LOOP_NEW, MIXF.indexOf(k), v);   /* (NEW's: RAM's, heard at once) */
         if (L) PTFM.audio.mixUnset(16 + lp.sel, k);
         keysTell();                                        /* (the keys played freely: through it) */
         U.showKnob(job, U.mixWords(k, v));
@@ -1505,21 +1562,28 @@
     /* the eraser: ALGORITHM moves the play position a row a click (SEL held too: the same), and a row it has entered in
      * this hold and now leaves loses the notes starting there (the row the hold began on only once entered again; the
      * row it stands on not yet) */
-    function eraseTurn(s) {
-        const n = LS().rows, steps = 1, dir = s > 0 ? 1 : -1;
-        for (let i = 0; i < steps; i++) {
-            if (st.ezIn) {
-                const was = st.cells, cells = st.cells = stageCells().slice();
-                if (notesOut(cells, sfRow(0, P.kept.loops.row || 0))) {   /* (the stage's own row there: over a cut loop its window's) */
-                    const why = stageRefusal(cells);
-                    if (why) { st.cells = was; U.toast(why); return; }
-                    M.version++;
-                } else st.cells = was;
-            }
-            P.kept.loops.row = (((P.kept.loops.row || 0) + dir) % n + n) % n;
-            st.ezIn = true;
-        }
+    function eraseTurn(s) {                              /* (one STAGE_ERASE a click) */
+        const n = LS().rows, at = P.kept.loops.row || 0;
+        if (A.act(A.STAGE_ERASE, [st.ezIn ? at : 0xFF, ((at + (s > 0 ? 1 : -1)) % n + n) % n]) !== A.OK) return;
+        st.ezIn = true;
         U.showKnob("ERASING", barBeat(P.kept.loops.row));
+    }
+    /* STAGE_ERASE: the notes starting on row `from` lost, every lane, each whole (FF: none, the hold's first step), the
+     * play position on to row `to`; stopped, the stage on */
+    function eraseDo(from, to) {
+        const n = LS().rows;
+        if (lp.adj || prOpen() || st.off || lp.song || playingHere() || P.countingIn() || to >= n || (from !== 0xFF && from >= n))
+            return A.NOTMET;
+        if (from !== 0xFF) {
+            const was = st.cells, cells = st.cells = stageCells().slice();
+            if (notesOut(cells, sfRow(0, from))) {       /* (the stage's own row there: over a cut loop its window's) */
+                const why = stageRefusal(cells);
+                if (why) { st.cells = was; U.toast(why); return A.FULL; }
+                M.version++;
+            } else st.cells = was;
+        }
+        P.kept.loops.row = to;
+        return A.OK;
     }
     /* the insert (specs/ui/screens/loops.md#the-insert): on LOOPS itself, the loops stopped, the stage on and not armed,
      * not in ADJUST, the pattern recorder, a count-in or RECORD LIVE */
@@ -1602,14 +1666,13 @@
                                                             * ADJUST's K1 (SEL held + SELECT moves it); on + NEW LOOP nothing */
             const L = selLoop();
             if (!L) { U.refuse(B.SEL); return; }
-            U.edit(() => { L.shift = (((L.shift || 0) + Math.sign(s)) % n + n) % n; });
+            shiftTo(lp.sel, (L.shift || 0) + Math.sign(s));
             U.showKnob("SHIFT", shiftText(L.shift || 0));
             return;
         }
-        if (playingHere()) {
-            overdubTick();
-            stopWriting();
-            P.lpJump(d);
+        if (playingHere()) {                               /* (JUMP: the row it lands on) */
+            const h = P.at(), r = h && h.pass != null ? h.row % n : playPos();
+            A.act(A.JUMP, [A.AT.LOOPS, ((r + 1 + d) % n + n) % n]);
             U.showKnob("JUMP", (d > 0 ? "+" : "") + d + (Math.abs(d) === 1 ? " ROW" : " ROWS"));
             return;
         }
@@ -1622,8 +1685,8 @@
     function takeItsInstrument(from) {
         const L = selLoop();
         if (!L) { U.refuse(from); return; }
-        U.setInst(L.inst);
-        if (!!LS().nextMono !== !!L.mono) U.edit(() => { LS().nextMono = !!L.mono; });
+        A.act(A.INSTRUMENT_PICK, [L.inst >> 8, L.inst & 255]);
+        prop(A.LPF.KEYS_MONO, L.mono ? 1 : 0);
         checkSetup();
         U.toast("KEYS: " + M.refText(L.inst) + " " + U.instName(L.inst) + ", " + (L.mono ? "MONO" : "POLY"));
     }
@@ -1634,7 +1697,7 @@
         const L = selLoop(), i = lp.sel;
         if (!L) return;
         lp.adj = { L, i, was: move ? i : L.shift || 0, move: !!move };
-        const shiftBy = d => { const n = LS().rows; U.edit(() => { L.shift = (((L.shift || 0) + d) % n + n) % n; }); };
+        const shiftBy = d => shiftTo(i, (L.shift || 0) + d);
         U.open({
             kind: "adjust", opener: B.SEL,
             knob(e, s, coarse) {
@@ -1654,7 +1717,7 @@
             cancel() {
                 U.close(this);
                 if (move) { if (selLoop() && lp.sel !== lp.adj.was && lp.adj.was < list().length) moveTo(lp.adj.was); }
-                else if ((L.shift || 0) !== lp.adj.was) U.edit(() => { L.shift = lp.adj.was; });
+                else if ((L.shift || 0) !== lp.adj.was) shiftTo(i, lp.adj.was);
                 lp.adj = null;
                 U.toast("CANCELLED");
             },
@@ -1671,21 +1734,28 @@
      * kept), so it sounds the same. On + NEW LOOP, at the loops' first row, with no cut to remove or during a count-in,
      * the button that asked (b) blinks. The keys down stop writing first (the stage's rows go with the selected loop's
      * cut) */
-    function cutGo(at, b) {
-        const L = selLoop(), i = lp.sel, n = LS().rows;
-        if (!L) { U.refuse(b); return; }
-        if (refused(b)) return;
+    function cutDo(i, at) {                                /* LOOP_CUT (at), LOOP_UNCUT (at -1) */
+        const L = list()[i], n = LS().rows;
+        if (!L || P.countingIn()) return A.NOTMET;
+        const cut = cutOf(L), c = at < 0 ? 0 : at % n;
+        if (at < 0 && !cut) return A.SKIP;                 /* (no cut to remove) */
+        if (at >= 0 && !c) return A.NOTMET;               /* (at the first row nothing lies before it) */
         overdubTick();
         stopWriting();
-        const cut = cutOf(L), c = at < 0 ? 0 : at % n;
-        if (at < 0 ? !cut : !c) { U.refuse(b); return; }   /* (no cut to remove; at the first row nothing lies before it) */
         if (!U.edit(() => {
             if (at < 0) { L.cut = 0; return; }
             if (!cut && (L.base !== n || L.repeats !== 1)) Object.assign(L, { cells: flatOf(L, n), base: n, repeats: 1 });
             L.cut = c;
-        })) return;
+        })) return A.FULL;
         checkCut();
         U.toast(name(i) + (at < 0 ? ": CUT REMOVED" : ": CUT AT " + barBeat(c)));
+        return A.OK;
+    }
+    function cutGo(at, b) {
+        if (!selLoop()) { U.refuse(b); return; }
+        if (refused(b)) return;
+        const r = A.act(at < 0 ? A.LOOP_UNCUT : A.LOOP_CUT, at < 0 ? [lp.sel] : [lp.sel, at % LS().rows]);
+        if (r === A.NOTMET || r === A.SKIP) U.refuse(b);  /* (no cut to remove: refused too) */
     }
     /* SEL held + EDIT (either order; on the screen itself, nothing open over it): EDIT let go before HOLD DELAY, CUT HERE;
      * held past it, REMOVE CUT; on + NEW LOOP SEL blinks, during a count-in EDIT. SEL used so opens no menu (the grammar's
@@ -1708,14 +1778,14 @@
         lp.lenPlan = null;
         const dlg = U.props("LOOPS PROPERTIES", [
             { name: "TEMPO", get: () => M.hex(LS().tempo) + " (" + M.bpm(LS()) + " BPM)", change: (d, c) => tempoTurn(d, c, true) },
-            { name: "SWING", get: () => LS().swing + " %", change: d => edit(j => { j.swing = U.clamp(j.swing + Math.sign(d), 50, 75); }) },
+            { name: "SWING", get: () => LS().swing + " %", change: d => prop(A.LPF.SWING, U.clamp(LS().swing + Math.sign(d), 50, 75)) },
             { name: "LENGTH", get: () => lp.lenPlan == null ? lengthText(LS().rows)
                                               : barsText(lp.lenPlan / barRows()) + " (NOW " + lengthText(LS().rows) + ")",
               col: on => lp.lenPlan == null ? (on ? D.WHITE : D.LGREY) : D.YELLOW, change: lengthTurn },
             { name: "GRID", get: () => (GRIDS.find(g => g[1] === LS().rpb) || GRIDS[0])[0], get fixed() { return list().length > 0 || stageHas(); }, change: gridTurn },
-            { name: "QUANTIZE", get: () => LS().quantize, change: d => edit(j => { j.quantize = step(M.QUANTIZES, j.quantize, d); }) },
-            { name: "MONO LEGATO", get: () => LS().legato, change: d => edit(j => { j.legato = step(["GLIDE", "LEGATO", "JUMP"], j.legato, d); }) },
-            { name: "COUNT-IN", get: () => LS().countIn, change: d => edit(j => { j.countIn = step(M.LOOP_COUNT_INS, j.countIn, d); }) },
+            { name: "QUANTIZE", get: () => LS().quantize, change: d => prop(A.LPF.QUANT, QL.indexOf(step(M.QUANTIZES, LS().quantize, d))) },
+            { name: "MONO LEGATO", get: () => LS().legato, change: d => prop(A.LPF.LEGATO, LG.indexOf(step(["GLIDE", "LEGATO", "JUMP"], LS().legato, d))) },
+            { name: "COUNT-IN", get: () => LS().countIn, change: d => prop(A.LPF.COUNTIN, M.LOOP_COUNT_INS.indexOf(step(M.LOOP_COUNT_INS, LS().countIn, d))) },
             { name: "VIEW", get: () => barsText(LS().view) + " A SCREEN", change: d => viewTurn(d, true) },
             ...[0, 1, 2, 3].map(k => ({ name: "K" + (k + 1) + " TURNS", get: () => LS().knobs[k],
                                         change: d => edit(j => { j.knobs[k] = step(M.LOOP_KNOBS, j.knobs[k], d); }) })),
@@ -1724,10 +1794,7 @@
             ...[["LEVEL", "lvl"], ["CHORUS", "cho"], ["DELAY", "dly"], ["REVERB", "rev"]].map(([n, k]) => ({ name: "NEW LOOP " + n,
                 get: () => U.mixWords(k, M.loopsNewDef(LS())[k]),
                 change: (d, c) => {
-                    const v = U.clamp(M.loopsNewDef(LS())[k] + Math.sign(d) * (c ? 16 : 1), 0, 127);
-                    if (v === M.loopsNewDef(LS())[k]) return;
-                    if (edit(j => { j.newDef = Object.assign(M.loopsNewDef(j), { [k]: v }); j.newDefOn = true; })) M.loopsNewSet(k, v);
-                    keysTell();
+                    prop(A.LPF.NEW + MIXF.indexOf(k), U.clamp(M.loopsNewDef(LS())[k] + Math.sign(d) * (c ? 16 : 1), 0, 127));
                 } })),
         ]);
         /* a shorter LENGTH is only planned while GLO is open: it cuts when GLO closes (GLO or HOME), asking then, once,
@@ -1747,7 +1814,7 @@
         if (n === from) return;
         if (n < j.rows) { lp.lenPlan = n; return; }        /* (shorter: planned, nothing cut yet) */
         lp.lenPlan = null;
-        if (n > j.rows) lengthSet(j, n);
+        if (n > j.rows) prop(A.LPF.LENGTH, n);
     }
     /* the length n rows: a shifted loop first written out as it is heard over the old length (its SHIFT 0), so the bars
      * kept play as they did; then cut, or silence added at the end: before a longer length a loop whose last repeat the
@@ -1755,7 +1822,7 @@
      * it rests, and repeats past it dropped, so the new bars are silence. A cut loop keeps its cut, its base the new
      * length (written out as any shifted loop is); as short as its cut or shorter, the cut goes and it is as any loop.
      * The stage cut or made longer with them; the keys down stop writing */
-    function lengthSet(j, n) {
+    function lengthSet(j, n) {                             /* (an action's result) */
         stopWriting();
         if (!U.edit(() => {
             const kept = [];                               /* (the cut loops keeping their cut) */
@@ -1774,18 +1841,19 @@
                 L.cells = L.cells.slice(0, n * 4).concat(new Array(Math.max(0, n * 4 - L.cells.length)).fill(null));
                 Object.assign(L, { base: n, repeats: 1 });
             }
-        })) return;
+        })) return A.FULL;
         P.lpLength(n);
         fitStage();
         M.version++;
+        return A.OK;
     }
     /* GLO closed: the planned shorter length cut, asking once when notes would go (KEEP: the length stays) */
     function lengthApply() {
         const j = LS(), n = lp.lenPlan;
         lp.lenPlan = null;
         if (n == null || n >= j.rows) return;
-        if (notesGo(j, n)) U.ask(["CUT TO " + barsText(n / barRows()) + "?", "NOTES IN THE BARS CUT GO"], ["CUT", "KEEP"], a => { if (a === "CUT") lengthSet(j, n); });
-        else lengthSet(j, n);
+        if (notesGo(j, n)) U.ask(["CUT TO " + barsText(n / barRows()) + "?", "NOTES IN THE BARS CUT GO"], ["CUT", "KEEP"], a => { if (a === "CUT") prop(A.LPF.LENGTH, n); });
+        else prop(A.LPF.LENGTH, n);
     }
     /* the loops (unshifted: lengthSet) cut at n rows: a base past it cut there and played once (a note still sounding at
      * the cut stops at the wrap, as the player stopped it: a note off at row 0); else as many repeats as reach it */
@@ -1804,14 +1872,16 @@
         const j = LS();
         if (j.list.length) { U.toast("GRID: ONLY WITH NO LOOPS"); return; }
         if (stageHas()) { U.toast("GRID: ONLY WITH THE STAGE EMPTY"); return; }
-        const i = U.clamp(GRIDS.findIndex(g => g[1] === j.rpb) + Math.sign(d), 0, GRIDS.length - 1);
-        if (GRIDS[i][1] === j.rpb) return;
-        const bars = Math.max(1, Math.floor(j.rows / barRows() + 1e-9));
+        prop(A.LPF.GRID, U.clamp(GRIDS.findIndex(g => g[1] === j.rpb) + Math.sign(d), 0, GRIDS.length - 1));
+    }
+    function gridSet(g) {                                  /* GRID g (GRIDS' place) */
+        const j = LS(), bars = Math.max(1, Math.floor(j.rows / barRows() + 1e-9));
         stopWriting();
         lp.lenPlan = null;                                 /* (a planned LENGTH dropped: the rows change) */
-        U.edit(() => { j.rpb = GRIDS[i][1]; j.rows = Math.min(bars, maxBars()) * barRows(); });
+        if (!U.edit(() => { j.rpb = GRIDS[g][1]; j.rows = Math.min(bars, maxBars()) * barRows(); })) return A.FULL;
         P.lpLength(j.rows);
         fitStage();
+        return A.OK;
     }
     /* ENV: the cartridges; the current instrument becomes the picked one's first */
     function carts() {
@@ -1823,28 +1893,32 @@
     }
     /* SEL → DELETE LOOP: the selected loop goes at once (REVERT the way back); the loops below move up, the selection on
      * the one that moved into its place; the length stays */
-    function deleteLoop() {
-        const j = LS(), i = lp.sel, was = j.list.slice();
-        if (!selLoop() || refused(B.SEL)) return;
-        if (!U.edit(() => { j.list.splice(i, 1); j.mixer.splice(i, 1); j.mixer.push({}); syncMix(j); })) return;
+    function deleteDo(i) {                                 /* LOOP_DELETE */
+        const j = LS(), was = j.list.slice();
+        if (!j.list[i] || P.countingIn()) return A.NOTMET;
+        if (!U.edit(() => { j.list.splice(i, 1); j.mixer.splice(i, 1); j.mixer.push({}); syncMix(j); })) return A.FULL;
         P.lpPeeled(i, was);
         rekeyPend(i);
         st.silent = st.silent === i ? -1 : st.silent > i ? st.silent - 1 : st.silent;   /* (the stage stays) */
-        lp.sel = U.clamp(lp.sel, 0, topSel());
+        lp.sel = U.clamp(i, 0, topSel());
         syncSel();
         P.mutesChanged();
         U.toast(name(i) + " DELETED");
+        return A.OK;
     }
+    function deleteLoop() { if (selLoop() && !refused(B.SEL)) A.act(A.LOOP_DELETE, [lp.sel]); }
     /* MOVE's step (SEL's MOVE; SEL held + SELECT): the selected loop a place down or up (clockwise down), the ones between
      * with it, their waiting mutes too; the selection goes with it, so the stage stays its; at either end, on + NEW LOOP
      * and during a count-in nothing (SEL blinks). What sounds in a place another loop now stands in ends as at DELETE LOOP */
     const movedIndex = (k, i, to) => k === i ? to : i < to && k > i && k <= to ? k - 1 : i > to && k >= to && k < i ? k + 1 : k;
-    function moveTo(to) {
-        const j = LS(), i = lp.sel, was = j.list.slice();
+    function moveDo(i, to) {                               /* LOOP_MOVE: the selection with it */
+        const j = LS(), was = j.list.slice();
+        if (i >= j.list.length || to >= j.list.length) return A.NOTMET;
+        if (i === to) return A.SKIP;
         if (!U.edit(() => {
             j.list.splice(to, 0, j.list.splice(i, 1)[0]);
             j.mixer.splice(to, 0, j.mixer.splice(i, 1)[0]);
-        })) return false;
+        })) return A.FULL;
         P.lpMoved(Math.min(i, to), Math.max(i, to), was);
         const pend = [...lp.pend.values()];
         lp.pend.clear();
@@ -1853,8 +1927,9 @@
         syncSel();
         syncSilent();
         P.mutesChanged();
-        return true;
+        return A.OK;
     }
+    const moveTo = to => A.act(A.LOOP_MOVE, [lp.sel, to]) === A.OK;
     function moveStep(s) {
         const to = lp.sel + Math.sign(s);
         if (refused(B.SEL)) return;
@@ -1894,8 +1969,18 @@
                 if (ne < base && !cells[ne * 4 + l]) cells[ne * 4 + l] = M.newCell(M.OFF, null, null);
             }
         }
-        if (!U.edit(() => { L.cells = cells; })) return;
+        if (!U.edit(() => { L.cells = cells; })) return A.FULL;
         U.toast(name(i) + " QUANTIZED: " + q);
+        return A.OK;
+    }
+    function quantDo(i, q) { return list()[i] && QL[q] && q < 4 ? quantizeLoop(list()[i], i, QL[q]) : A.NOTMET; }   /* LOOP_QUANTIZE */
+    function applyDo(i, cart, slot, mono) {                /* LOOP_INSTRUMENT: its instrument and MONO / POLY */
+        const L = list()[i], ins = cart << 8 | slot;
+        if (!L) return A.NOTMET;
+        const r = L.inst === ins && !L.mono === !mono ? A.SKIP : U.edit(() => { L.inst = ins; L.mono = !!mono; }) ? A.OK : A.FULL;
+        if (r > A.SKIP) return r;                          /* (already so: told all the same, as by hand) */
+        U.toast(name(i) + ": " + M.refText(ins) + " " + U.instName(ins) + ", " + (mono ? "MONO" : "POLY"));
+        return r;
     }
     function menu() {
         const L = selLoop();
@@ -1912,8 +1997,7 @@
             const none = () => { if (LS().list.length) return false; U.toast("NO LOOPS YET"); return true; };
             if (a === "APPLY INSTRUMENT") {                /* (the keys' MONO / POLY with it) */
                 const i = list().indexOf(L);
-                if (i < 0 || !U.edit(() => { L.inst = U.inst; L.mono = !!LS().nextMono; })) return;
-                U.toast(name(i) + ": " + M.refText(U.inst) + " " + U.instName(U.inst) + ", " + (L.mono ? "MONO" : "POLY"));
+                if (i >= 0) A.act(A.LOOP_INSTRUMENT, [i, U.inst >> 8, U.inst & 255, LS().nextMono ? 1 : 0]);
             }
             else if (a === "TAKE ITS INSTRUMENT") takeItsInstrument(B.SEL);
             else if (a === "ADJUST") { if (!refused(B.SEL)) adjustOpen(false); }
@@ -1923,18 +2007,10 @@
             else if (a === "QUANTIZE") {
                 if (refused(B.SEL)) return;
                 const i = lp.sel;
-                U.menu("loops-q", "QUANTIZE " + name(i), ["2 ROWS", "3 ROWS", "4 ROWS", "ROW"], q => { if (list()[i] === L) quantizeLoop(L, i, q); });
+                U.menu("loops-q", "QUANTIZE " + name(i), ["2 ROWS", "3 ROWS", "4 ROWS", "ROW"], q => { if (list()[i] === L) A.act(A.LOOP_QUANTIZE, [i, QL.indexOf(q)]); });
             }
             else if (a === "DELETE LOOP") deleteLoop();
-            else if (a === "DOUBLE") {                     /* (the stage doubled with the loops: played twice) */
-                if (none() || refused(B.SEL)) return;
-                stopWriting();
-                fitStage();
-                const was = st.cells, twice = was && was.concat(was.map(c => c && M.copyCell(c))), why = twice && stageRefusal(twice);
-                if (why) { U.refuse(B.SEL); U.toast(why); return; }
-                st.cells = twice;                          /* (counted as the loops double: one edit's room) */
-                if (!double()) st.cells = was;
-            }
+            else if (a === "DOUBLE") { if (!none() && !refused(B.SEL)) A.act(A.LOOPS_DOUBLE); }
             else if (a === "RECORD PATTERN") prStart([B.SEL]);   /* (ARP held + REC's tap route) */
             else if (a === "RECORD LIVE") {                /* its panel */
                 if (none() || refused(B.SEL)) return;
@@ -1954,9 +2030,21 @@
     /* DOUBLE: the length x2; a loop filling the length exactly doubles its repeats, any other has its notes written out
      * to the old length first and plays twice; a SHIFT kept (the loop plays the same); a cut loop its base written twice
      * (its base the new length, once), its cut kept: it plays the same. True: done */
+    function doubleDo() {                                  /* LOOPS_DOUBLE: the stage doubled with the loops, played twice; too
+                                                            * big for twice: skipped, as refused by hand */
+        if (!LS().list.length || P.countingIn()) return A.NOTMET;
+        stopWriting();
+        fitStage();
+        const was = st.cells, twice = was && was.concat(was.map(c => c && M.copyCell(c))), why = twice && stageRefusal(twice);
+        if (why) { U.refuse(B.SEL); U.toast(why); return A.SKIP; }
+        st.cells = twice;                                  /* (counted as the loops double: one edit's room) */
+        const r = double();
+        if (r) st.cells = was;
+        return r;
+    }
     function double() {
         const j = LS();
-        if (j.rows * 2 > maxRows()) { U.refuse(B.SEL); U.toast("DOUBLE: AT MOST " + barsText(maxBars())); return false; }
+        if (j.rows * 2 > maxRows()) { U.refuse(B.SEL); U.toast("DOUBLE: AT MOST " + barsText(maxBars())); return A.NOTMET; }
         if (!U.edit(() => {
             for (const L of j.list) {
                 if (M.loopCut(L, j.rows)) {
@@ -1967,10 +2055,10 @@
                 else { writeOut(L, j.rows); L.repeats = 2; }
             }
             j.rows *= 2;
-        })) return false;
+        })) return A.FULL;
         P.lpLength(j.rows);
         U.toast("DOUBLED: " + lengthText(j.rows));
-        return true;
+        return A.OK;
     }
     /* a loop's notes written out over n rows: its repeats one after another, the last cut at n. Where the player stops its
      * lanes, a note still sounding there gets a note off: where its repeats end short of n (its rest), or at row 0 when n
@@ -2032,17 +2120,23 @@
     function clearAll() {
         const j = LS(), n = j.list.length;
         U.ask(["CLEAR ALL " + n + (n === 1 ? " LOOP?" : " LOOPS?"), "THE STAGE TOO; THE LENGTH STAYS"], ["CLEAR", "KEEP"], a => {
-            if (a !== "CLEAR" || !U.edit(() => { j.list = []; syncMix(j); })) return;
-            newReset();
-            PTFM.audio.changed();
-            P.lpCleared();
-            lp.pend.clear();
-            clearStage();                                  /* (the stage emptied too; the length stays) */
-            lp.sel = 0;
-            syncSel();
-            P.mutesChanged();
-            U.toast("LOOPS CLEARED");
+            if (a === "CLEAR") A.act(A.LOOPS_CLEAR);
         });
+    }
+    function clearDo() {                                   /* LOOPS_CLEAR */
+        const j = LS();
+        if (!j.list.length || P.countingIn()) return A.NOTMET;
+        if (!U.edit(() => { j.list = []; syncMix(j); })) return A.FULL;
+        newReset();
+        PTFM.audio.changed();
+        P.lpCleared();
+        lp.pend.clear();
+        clearStage();                                      /* (the stage emptied too; the length stays) */
+        lp.sel = 0;
+        syncSel();
+        P.mutesChanged();
+        U.toast("LOOPS CLEARED");
+        return A.OK;
     }
     /* REVERT: LOOPS as saved (the flash's plays again, from the next row); the stage kept, fitted to the length */
     function revert() {
@@ -2062,8 +2156,8 @@
     function saveTo() {
         U.patternList("SAVE THE LOOPS TO", null, n => {
             if (n === "NEW") { n = M.freePattern(); if (n < 0) { U.toast("ALL " + (M.USER_LAST + 1) + " PATTERNS USED"); return; } }
-            if (M.patternHolds(n)) U.ask(["PATTERN " + M.hex(n) + " IS NOT EMPTY", "REPLACE IT WITH THE LOOPS?"], ["YES", "NO"], a => { if (a === "YES") store(n); });
-            else store(n);
+            if (M.patternHolds(n)) U.ask(["PATTERN " + M.hex(n) + " IS NOT EMPTY", "REPLACE IT WITH THE LOOPS?"], ["YES", "NO"], a => { if (a === "YES") A.act(A.LOOPS_TO_PATTERN, [n, 0]); });
+            else A.act(A.LOOPS_TO_PATTERN, [n, 1]);
         }, B.SEL, { plus: true, plusText: "NEW" });
     }
     /* the loops written out into pattern n, as long as they are: every loop as it is heard in their first pass (heardCut,
@@ -2109,8 +2203,9 @@
         p.tracks = Math.max(1, used);
         const was = M.pattern(n);
         if (was && was.builtin) p.builtin = true;            /* (a built-in pattern takes them as any: SAVE keeps the change) */
-        if (!U.edit(() => { M.state.patterns[n] = p; })) return;
+        if (!U.edit(() => { M.state.patterns[n] = p; })) return A.FULL;
         U.toast(left ? "PATTERN " + M.hex(n) + ": " + left + (left === 1 ? " NOTE LEFT OUT" : " NOTES LEFT OUT") : "LOOPS STORED IN PATTERN " + M.hex(n));
+        return A.OK;
     }
     /* LOAD FROM PATTERN's timing, as the pattern plays in its song (the current song if it plays it, else the first that
      * does): its TEMPO, TICKS A ROW, ROWS A BEAT and SWING; ROWS A BEAT that GRID lacks keeps the loops' GRID, the TEMPO
@@ -2125,8 +2220,8 @@
     function loadFrom() {
         U.patternList("LOAD INTO LOOPS", U.pattern, n => {
             if (n === "NEW" || !M.pattern(n)) return;
-            if (list().length) U.ask(["REPLACE THE LOOPS", "WITH PATTERN " + M.hex(n) + "?"], ["YES", "NO"], a => { if (a === "YES") load(n); });
-            else load(n);
+            if (list().length) U.ask(["REPLACE THE LOOPS", "WITH PATTERN " + M.hex(n) + "?"], ["YES", "NO"], a => { if (a === "YES") loadAct(n); });
+            else loadAct(n);
         }, B.SEL, { timing: patTiming });
     }
     /* a pattern in place of the loops: its rows in whole bars (128 at most); a loop an instrument, in the order they first
@@ -2135,8 +2230,15 @@
      * left out; 16 loops at most. Where a track's note ends (a note, a note off, a key off alone), its lane gets a note off
      * at the same tick (EDx with a note delay, a key off as itself); ticks into the row, the lane is free in that row only
      * for the track's own next note */
-    function load(n) {
-        const p = M.pattern(n), j = LS(), tm = patTiming(n), bR = tm.rpb * beats();
+    /* LOOPS_FROM_PATTERN: the pattern and the timing it takes (TEMPO in 2 B, TICKS A ROW, ROWS A BEAT, SWING) */
+    function loadAct(n) {
+        const tm = patTiming(n);
+        A.act(A.LOOPS_FROM_PATTERN, [n, tm.tempo & 255, tm.tempo >> 8 & 255, tm.ticks, tm.rpb, tm.swing]);
+    }
+    function load(n, tm) {
+        const p = M.pattern(n), j = LS();
+        if (!p || P.countingIn()) return A.NOTMET;
+        const bR = tm.rpb * beats();
         const most = Math.max(1, Math.floor(M.PAT_ROWS_MAX / bR)), rows = Math.min(most, Math.ceil(p.rows / bR)) * bR, lim = Math.min(rows, p.rows);
         const KEEP = x => x.c === 0x14 || (x.c === 0x0E && x.v >> 4 === 0xD) || x.c === 0x03 || x.c === 0xC0 || x.c === 0xC1 || x.c === 0xC2 ||
                           x.c === 0xD3;                     /* (LEG too) */
@@ -2198,7 +2300,7 @@
             while (j.mixer.length < 16) j.mixer.push({});
             syncMix(j);
             Object.assign(j, { rows, tempo: tm.tempo, ticks: tm.ticks, rpb: tm.rpb, swing: tm.swing });   /* (with notes or none) */
-        })) return;
+        })) return A.FULL;
         M.loopsLoaded = true;                              /* (a REVERT of it leaves no solos) */
         newReset();                                        /* (NEW the defaults again) */
         PTFM.audio.changed();
@@ -2213,8 +2315,8 @@
         P.mutesChanged();
         const say = (k, w) => k + " " + w + (k === 1 ? "" : "S");
         U.toast("PATTERN " + M.hex(n) + " IN LOOPS: " + (out.size ? say(out.size, "INSTRUMENT") + " LEFT OUT" : cmds ? say(cmds, "COMMAND") + " LEFT OUT" : say(loops.length, "LOOP")));
+        return A.OK;
     }
-
     /* ------------------------------------------------------------------- the sets --- */
     /* STORE AS A SET and LOAD A SET (specs/ui/screens/loops.md#sets): a set is a copy of the whole working area (every loop,
      * its mutes and solos, the setup, LOOPS' own FX setup, the selection) under a number of its own (M.state.lsets). The
@@ -2245,17 +2347,14 @@
                 if (b === this.opener) { U.close(this); if (store) storeSet(n); else if (set) loadSet(n); return true; }
                 if (b === B.EDIT) {                        /* RENAME: the text entry, 16 characters */
                     if (set) U.textEntry("SET " + M.hex(n), M.state.lsets[n].name, 16, B.EDIT, nm => {
-                        if (nm != null && !tooBig(M.state.lsets[n].loops, B.EDIT))   /* (a set made elsewhere in 17
-                                                                                 * parts: kept as it is) */
-                            U.edit(() => { M.state.lsets[n].name = nm || "NO NAME"; });
+                        if (nm != null) A.act(A.SET_RENAME, [n, ...name6(nm || "NO NAME")]);
                     });
                     return true;
                 }
                 if (b === B.LFO) {                         /* DELETE: after its question */
                     if (set) U.ask(["DELETE SET " + M.hex(n) + "?"], ["DELETE", "KEEP"], a => {
-                        if (a !== "DELETE" || !U.edit(() => { M.state.lsets[n] = null; })) return;
+                        if (a !== "DELETE" || A.act(A.SET_DELETE, [n]) !== A.OK) return;
                         this.sel = U.clamp(this.sel, 0, Math.max(0, lines() - 1));
-                        U.toast("SET " + M.hex(n) + " DELETED");
                         if (!lines() && U.top() === this) U.close(this);   /* (LOAD's list with no set left: closed) */
                     });
                     return true;
@@ -2286,41 +2385,76 @@
      * as it stands, its solos and the selection with it; an edit (SAVE keeps it, REVERT ALL drops it); the loops go on */
     function storeSet(n) {
         if (n === "NEW" && (n = M.freeSet()) < 0) { U.refuse(B.SEL); U.toast("ALL " + (M.USER_LAST + 1) + " SETS USED"); return; }
-        const go = () => {
-            const was = M.state.lsets[n], j = structuredClone(LS());
-            if (tooBig(j, B.SEL) || !roomFor(j, 16)) return;
-            j.sel = lp.sel;
-            if (!U.edit(() => { M.state.lsets[n] = { n, name: was ? was.name : "LOOPS " + M.hex(n), loops: j }; })) return;
-            U.toast("LOOPS STORED AS SET " + M.hex(n));
-        };
-        if (M.state.lsets[n]) U.ask(["SET " + M.hex(n) + " HOLDS LOOPS", "REPLACE IT WITH THESE?"], ["YES", "NO"], a => { if (a === "YES") go(); });
-        else go();
+        if (M.state.lsets[n]) U.ask(["SET " + M.hex(n) + " HOLDS LOOPS", "REPLACE IT WITH THESE?"], ["YES", "NO"], a => { if (a === "YES") A.act(A.SET_STORE, [n, 0]); });
+        else A.act(A.SET_STORE, [n, 1]);
+    }
+    function setStoreDo(n) {                               /* SET_STORE */
+        const was = M.state.lsets[n], j = structuredClone(LS());
+        if (n > M.USER_LAST || tooBig(j, B.SEL)) return A.NOTMET;
+        if (!roomFor(j, 16)) return A.FULL;
+        j.sel = lp.sel;
+        if (!U.edit(() => { M.state.lsets[n] = { n, name: was ? was.name : "LOOPS " + M.hex(n), loops: j }; })) return A.FULL;
+        U.toast("LOOPS STORED AS SET " + M.hex(n));
+        return A.OK;
+    }
+    /* a set's name as the FM-1 packs it (SET_RENAME's 12 B): 16 characters of 6 bits each, low bits first */
+    const NAME6 = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:.-?|/\\*#$@%";
+    function name6(s) {
+        const out = new Array(12).fill(0);
+        for (let i = 0; i < 16; i++) {
+            const code = Math.max(0, NAME6.indexOf((s[i] || " ").toUpperCase()));
+            for (let b = 0; b < 6; b++) if (code >> b & 1) out[(6 * i + b) >> 3] |= 1 << ((6 * i + b) & 7);
+        }
+        return out;
+    }
+    function nameOf6(p) {
+        let s = "";
+        for (let i = 0; i < 16; i++) {
+            let code = 0;
+            for (let b = 0; b < 6; b++) code |= ((p[(6 * i + b) >> 3] | 0) >> ((6 * i + b) & 7) & 1) << b;
+            s += NAME6[code] || " ";
+        }
+        return s.trimEnd();
+    }
+    function renameDo(n, p) {                              /* SET_RENAME: its name packed (12 B) */
+        const s = M.state.lsets[n];
+        if (!s) return A.NOTMET;
+        if (tooBig(s.loops, B.EDIT)) return A.NOTMET;      /* (a set made elsewhere in 17 parts: kept as it is) */
+        return A.res(U.edit(() => { s.name = nameOf6(p); }));
+    }
+    function setDeleteDo(n) {                              /* SET_DELETE */
+        if (!M.state.lsets[n]) return A.NOTMET;
+        if (!U.edit(() => { M.state.lsets[n] = null; })) return A.FULL;
+        U.toast("SET " + M.hex(n) + " DELETED");
+        return A.OK;
     }
     /* LOAD's pick: over loops after a question; the room first (refused: LOOPS as it was, playing on), then the set into
      * the working area (an edit: SAVE keeps it, REVERT undoes it, leaving no solos), its solos and selection, NEW its
      * defaults; the loops stop at their start (a song recording: silent there, PLAY bringing them on); the stage stays,
      * fitted to the set's length */
     function loadSet(n) {
-        const go = () => {
-            const s = M.state.lsets[n];
-            if (!s || s.other || !roomFor(s.loops, 0)) return;
-            stopWriting();
-            if (!U.edit(() => { M.state.loops = structuredClone(s.loops); })) return;
-            M.loopsLoaded = true;
-            newReset();                                    /* (NEW the set's defaults) */
-            PTFM.audio.changed();
-            P.lpCleared();
-            syncSel();                                     /* (the selection the set's) */
-            st.silent = -1;
-            fitStage();
-            if (songOn()) { P.lpRest(1); P.lpRest(2); }    /* (the song's time runs on: the loops silent, at their start) */
-            else if (playingHere()) P.pause();
-            P.kept.loops.row = 0;
-            P.mutesChanged();
-            U.toast("SET " + M.hex(n) + " LOADED");
-        };
-        if (list().length) U.ask(["REPLACE THE LOOPS", "WITH SET " + M.hex(n) + "?"], ["YES", "NO"], a => { if (a === "YES") go(); });
-        else go();
+        if (list().length) U.ask(["REPLACE THE LOOPS", "WITH SET " + M.hex(n) + "?"], ["YES", "NO"], a => { if (a === "YES") A.act(A.SET_LOAD, [n]); });
+        else A.act(A.SET_LOAD, [n]);
+    }
+    function setLoadDo(n) {                                /* SET_LOAD */
+        const s = M.state.lsets[n];
+        if (!s || s.other || P.countingIn()) return A.NOTMET;
+        if (!roomFor(s.loops, 0)) return A.FULL;
+        stopWriting();
+        if (!U.edit(() => { M.state.loops = structuredClone(s.loops); })) return A.FULL;
+        M.loopsLoaded = true;
+        newReset();                                        /* (NEW the set's defaults) */
+        PTFM.audio.changed();
+        P.lpCleared();
+        syncSel();                                         /* (the selection the set's) */
+        st.silent = -1;
+        fitStage();
+        if (songOn()) { P.lpRest(1); P.lpRest(2); }        /* (the song's time runs on: the loops silent, at their start) */
+        else if (playingHere()) P.pause();
+        P.kept.loops.row = 0;
+        P.mutesChanged();
+        U.toast("SET " + M.hex(n) + " LOADED");
+        return A.OK;
     }
 
     /* ---------------------------------------------------- the pattern recorder (ARP) --- */
@@ -2421,28 +2555,64 @@
      * than one row; the stage on, if it was off; OVERDUB, as EDIT's fill. Going on from where the preview was */
     function prWrite(o) {
         if (!prLanes().length) { U.refuse(B.REC); U.toast("NO STEPS ON"); return false; }
-        const j = LS(), rows = j.rows, W = prLoop(), was = playingHere(), alone = !was && o.pv && P.pvOn();
-        const cells = new Array(rows * 4).fill(null);
-        for (let r = 0; r < rows; r++) for (let l = 0; l < 4; l++) { const c = W.cells[(r % W.base) * 4 + l]; if (c) cells[r * 4 + l] = M.copyCell(c); }
-        stopAt(cells, heldAt({ cells, base: rows, repeats: 1 }, rows), 0);
-        const why = stageRefusal(cells);
-        if (why) { U.refuse(B.REC); U.toast(why); return false; }
-        if (prInst() !== U.inst) U.setInst(prInst());
-        if (W.lanes > 1 && j.nextMono) U.edit(() => { j.nextMono = false; });
-        st.setup = setupNow();
-        P.lpStageMute();
-        stopWriting();
-        st.cells = cells;
-        st.erasers = [];
-        st.off = false;                                    /* (an explicit fill of the stage turns it on) */
-        st.over = false;
-        syncSilent();
+        const was = playingHere(), alone = !was && o.pv && P.pvOn(), inst = prInst(), a = [inst >> 8, inst & 255];
+        for (let r = 0; r < 4; r++) {                      /* (a row never set: 0) */
+            let on = 0, tie = 0;
+            pr.rows[r].steps.forEach((s, k) => { if (s === true) on |= 1 << k; else if (s === "hold") tie |= 1 << k; });
+            a[2 + r] = pr.rows[r].note == null ? 0 : pr.rows[r].note;
+            a[6 + 2 * r] = on & 255; a[7 + 2 * r] = on >> 8;
+            a[14 + 2 * r] = tie & 255; a[15 + 2 * r] = tie >> 8;
+        }
+        a[22] = NOTE_LENS.findIndex(x => x[0] === pr.noteLen);   /* (LPN_*: the list's place, TO THE NEXT after 1 BAR) */
+        if (a[22] < 0) a[22] = NOTE_LENS.length;
+        a[23] = pr.len;
+        const r = A.act(A.STAGE_PATTERN, a);
+        if (r === A.NOTMET) U.refuse(B.REC);               /* (FULL: the stage's refusal said) */
+        if (r !== A.OK) return false;
         if (was || alone) P.lpMoveLanes(16, P.LP_STAGE);  /* the preview's notes go on as the stage's */
         if (alone) { P.pvAdopt(); syncRun(); }            /* (alone: its replay the loops' from where it is) */
         else if (!was) P.pvStop();
-        M.version++;
         U.toast("PATTERN ON THE STAGE");
         return true;
+    }
+    /* STAGE_PATTERN: the pattern (the instrument, 4 rows' notes, steps on and ties, NOTE LENGTH, STEPS) onto the stage as
+     * REC puts the recorder's, the recorder's own state put back after (what it holds kept); STEPS 4-16, a NOTE LENGTH
+     * whole rows at the loops' rows a beat, a step on, else not met; the stage refusing it: full */
+    function prPut(p) {
+        const keep = { rows: pr.rows.map(x => ({ note: x.note, steps: x.steps.slice() })), noteLen: pr.noteLen, len: pr.len };
+        try {
+            for (let r = 0; r < 4; r++) {
+                const on = p[6 + 2 * r] | p[7 + 2 * r] << 8, tie = (p[14 + 2 * r] | p[15 + 2 * r] << 8) & ~on;
+                pr.rows[r].note = p[2 + r] && p[2 + r] < 128 ? p[2 + r] : null;
+                for (let k = 0; k < 16; k++) pr.rows[r].steps[k] = on >> k & 1 ? true : tie >> k & 1 ? "hold" : false;
+            }
+            const nl = p[22] < NOTE_LENS.length ? NOTE_LENS[p[22]][0] : p[22] === NOTE_LENS.length ? "TO THE NEXT" : null;
+            pr.noteLen = nl;
+            pr.len = p[23];
+            if (pr.len < 4 || pr.len > 16 || !prLens().some(x => x[0] === nl) || !prLanes().length) return A.NOTMET;
+            const j = LS(), rows = j.rows, W = prLoop(), inst = p[0] << 8 | p[1];
+            const cells = new Array(rows * 4).fill(null);
+            for (let r = 0; r < rows; r++) for (let l = 0; l < 4; l++) { const c = W.cells[(r % W.base) * 4 + l]; if (c) cells[r * 4 + l] = M.copyCell(c); }
+            stopAt(cells, heldAt({ cells, base: rows, repeats: 1 }, rows), 0);
+            const why = stageRefusal(cells);
+            if (why) { U.refuse(B.REC); U.toast(why); return A.FULL; }
+            if (inst !== U.inst) U.setInst(inst);
+            if (W.lanes > 1 && j.nextMono) U.edit(() => { j.nextMono = false; });
+            st.setup = setupNow();
+            P.lpStageMute();
+            stopWriting();
+            st.cells = cells;
+            st.erasers = [];
+            st.off = false;                                /* (an explicit fill of the stage turns it on) */
+            st.over = false;
+            syncSilent();
+            M.version++;
+            return A.OK;
+        } finally {
+            keep.rows.forEach((x, r) => { pr.rows[r].note = x.note; pr.rows[r].steps = x.steps; });
+            pr.noteLen = keep.noteLen;
+            pr.len = keep.len;
+        }
     }
     /* PLAY: the loops played or paused, as on the screen; paused, a preview playing goes on alone from where it was;
      * started, the preview jumps to their place */
@@ -2563,11 +2733,12 @@
      * writing), PLAY's red then dim: at the start. A song armed with the loops not playing as it was: the loops and the
      * song after COUNT-IN; a song recording: the loops silent, or on again, on its next row (it goes on) */
     function screenPlay() {
-        if (P.countingIn()) { P.stopCountIn(); lp.arm = null; songCancel(); U.toast("CANCELLED"); return; }
+        if (P.countingIn()) { A.act(A.COUNT_IN_CANCEL); return; }   /* (the start it held dropped with it) */
         if (songOn()) { const on = P.lpRestState().on; P.lpRest(on === 1 || on === 3 ? 0 : 1); return; }
         if (lp.song && lp.song.state === "armed" && !lp.song.splay && !playingHere()) { songCount(); return; }
-        if (playingHere()) { overdubTick(); stopWriting(); P.pause(); P.kept.loops.row = 0; P.atStart = true; return; }
-        if (lp.arm) { countThen(); return; }
+        const a = [A.AT.LOOPS, playPos(), lp.arm ? 1 : 0, 0];   /* (PLAY: armed, after the count-in) */
+        if (playingHere()) { lp.tapStop = true; A.act(A.STOP_TO_START, [A.AT.LOOPS]); lp.tapStop = false; return; }
+        if (lp.arm) { A.act(A.PLAY, a); return; }
         let into = [];
         if (st.ins) {                                      /* (an insert's keys held: they write on as the loops play, each by
                                                          * its own time, its note as long as it is held; their free sound
@@ -2576,7 +2747,7 @@
             for (const [n] of into) U.keyOff(n);
             st.ins = null;
         }
-        startPlay();
+        A.act(A.PLAY, a);
         intoPlay(into);
         keysIntoStage();
     }
@@ -2625,7 +2796,7 @@
             if (m < 12 || m > 127) continue;
             delete lp.free[n];
             U.keyOff(n);
-            if (!ins) recKeyDown(n, m);
+            if (!ins) A.act(A.STAGE_NOTE_ON, [m, U.keyVol(n), n, playPos()]);
         }
     }
 
@@ -3014,6 +3185,214 @@
         return p;
     };
 
+    /* ---------------------------------------------------------------- actions --- */
+    /* PLAY of LOOPS from row: at once, or (mode 1) after the count-in, armed */
+    function playAct(row, mode) {
+        if (playingHere()) return A.SKIP;
+        if (mode && !lp.arm) return A.NOTMET;
+        P.kept.loops.row = row % Math.max(1, LS().rows);
+        if (mode) countThen();
+        else startPlay();
+        return A.OK;
+    }
+    /* STAGE_NOTE_ON: note, velocity, its key, the row (stopped: the insert's, at the play position); a key not written
+     * (the insert's MONO second key) skipped */
+    function stageNoteOn(p) {
+        const m = p[0], n = p[2];
+        if (n > 26 || m < 12 || m > 127 || lp.control || st.off) return A.NOTMET;
+        if (st.keys[n] && st.keys[n].rec) return A.SKIP;
+        let r = A.OK;
+        velPlay = p[1];
+        try {
+            if (!playingHere() && !P.countingIn()) P.kept.loops.row = p[3] % Math.max(1, LS().rows);
+            if (insOk()) { insKey(n, m); if (!(st.keys[n] && st.keys[n].rec)) r = A.SKIP; }
+            else if (playingHere() && !P.countingIn()) recKeyDown(n, m);
+            else r = A.NOTMET;
+        } finally { velPlay = -1; }
+        return r;
+    }
+    /* LOOPS' actions (act.js: LOOP_SELECT .. LOOPS_NOTE_OFF, and the transport, MUTE, SOLO and SOLOS_TO_MUTES of target
+     * LOOPS): what each made by hand, its needs checked first */
+    A.on.loops = (id, p) => {
+        switch (id) {
+        case A.PLAY:                                       /* (target, row, mode; bit 1 of p[3]: a resume, as elsewhere) */
+            if (!(p[3] & 2)) return playAct(p[1], p[2]);
+            if (P.what !== "loops") return A.NOTMET;
+            if (P.playing) return A.SKIP;
+            P.playLoops();
+            return A.OK;
+        case A.PAUSE: case A.REWIND: case A.STOP_TO_START:
+            if (P.what !== "loops") return id === A.REWIND ? A.NOTMET : A.SKIP;
+            if (id === A.PAUSE && !P.playing) return A.SKIP;
+            if (P.playing) overdubTick();
+            stopWriting();
+            if (id === A.PAUSE) { P.pause(); return A.OK; }
+            if (id === A.REWIND) { P.rewind(); return A.OK; }   /* (at their start; playing, on from there) */
+            P.pause();
+            P.kept.loops.row = 0;
+            P.atStart = true;
+            if (!lp.tapStop && !A.playing()) U.toast("BACK TO THE START");   /* (PLAY held; PLAY's tap says nothing) */
+            return A.OK;
+        case A.JUMP: {                                     /* (the row it lands on) */
+            const n = LS().rows, h = P.at();
+            if (!playingHere() || !n) return A.NOTMET;
+            let d = ((p[1] - (h && h.pass != null ? h.row % n : 0) - 1) % n + n) % n;
+            if (d > n / 2) d -= n;                         /* (the nearer way round: a jump back is no new pass) */
+            overdubTick();
+            stopWriting();
+            P.lpJump(d);
+            return A.OK;
+        }
+        case A.ARM:
+            if (U.screen !== U.screens.LOOPS || st.off || playingHere() || P.countingIn()) return A.NOTMET;
+            if (lp.arm) return A.SKIP;
+            P.kept.loops.row = p[0] % Math.max(1, LS().rows);
+            lp.arm = { wait: true };
+            return A.OK;
+        case A.DISARM:
+            if (!lp.arm || P.countingIn()) return A.SKIP;
+            lp.arm = null;
+            U.toast("CANCELLED");
+            return A.OK;
+        case A.COUNT_IN_CANCEL:                            /* (the start it held dropped with it) */
+            if (!P.countingIn() && !(lp.song && lp.song.state === "count")) return A.SKIP;
+            P.stopCountIn();
+            lp.arm = null;
+            songCancel();
+            U.toast("CANCELLED");
+            return A.OK;
+        case A.STAGE_REST:                                 /* (CONTROL mode: the stage rests, its notes let go; back, it plays) */
+            if (!lp.control === !p[0]) return A.SKIP;
+            lp.control = !!p[0];
+            if (lp.control) { overdubTick(); stopWriting(); if (P.lpStageMute) P.lpStageMute(); }
+            syncSilent();
+            U.toast(lp.control ? "KEYS: CONTROL" : "KEYS: PLAY");
+            return A.OK;
+        case A.STAGE_NOTE_ON: return stageNoteOn(p);
+        case A.STAGE_NOTE_OFF: {
+            const k = st.keys[p[0]];
+            if (p[0] > 26 || !k || !k.rec) return A.SKIP;
+            const ins = k.ins && !k.into;
+            recKeyUp(p[0]);
+            if (ins) { U.keyOff(p[0]); if (!insKeys().length) insDone(); }   /* (an insert's key: its free sound ends) */
+            return A.OK;
+        }
+        case A.LOOPS_NOTE_ON:                              /* (heard through LOOPS' keys, written nowhere) */
+            if (p[2] > 26 || p[0] < 12 || p[0] > 127) return A.NOTMET;
+            velPlay = p[1];
+            try { offKeyDown(p[2], p[0]); } finally { velPlay = -1; }
+            return A.OK;
+        case A.LOOPS_NOTE_OFF:
+            if (p[0] > 26 || !offHeld(p[0])) return A.SKIP;
+            offKeyUp(p[0]);
+            return A.OK;
+        case A.MUTE: return p[1] > 15 ? A.NOTMET : muteSet(p[1], !!(p[2] & 1), !!(p[2] & 2));
+        case A.SOLO: return (p[1] & 0x3F) > 15 ? A.NOTMET : soloSet(p[1] & 15, !(p[1] & 0x40), !!(p[1] & 0x80));
+        case A.SOLOS_TO_MUTES: return solosToMutes();
+        case A.LOOP_SELECT: {                              /* (a loop, or 0xFF + NEW LOOP; the stage stays, the loop left
+                                                            * heard again) */
+            const to = p[0] === 0xFF ? list().length : p[0];
+            if (to > topSel() || (p[0] !== 0xFF && to >= list().length)) return A.NOTMET;
+            if (to === lp.sel) return A.SKIP;
+            overdubTick();
+            stopWriting();
+            lp.sel = to;
+            syncSel();
+            syncSilent();
+            return A.OK;
+        }
+        case A.LOOPS_ALL_ON: case A.LOOPS_ALL_OFF: return allOn(id === A.LOOPS_ALL_OFF);
+        case A.LOOP_CUT: return cutDo(p[0], p[1]);
+        case A.LOOP_UNCUT: return cutDo(p[0], -1);
+        case A.LOOP_QUANTIZE: return quantDo(p[0], p[1]);
+        case A.LOOP_INSTRUMENT: return applyDo(p[0], p[1], p[2], p[3]);
+        case A.LOOP_MOVE: return moveDo(p[0], p[1]);
+        case A.LOOP_DELETE: return deleteDo(p[0]);
+        case A.LOOPS_DOUBLE: return doubleDo();
+        case A.LOOPS_CLEAR: return clearDo();
+        case A.STAGE_POWER:
+            if (!st.off === !!p[0]) return A.SKIP;
+            stageSwitch();
+            return A.OK;
+        case A.STAGE_MODE:                                 /* OVERDUB / OVERWRITE */
+            if (st.off) return A.NOTMET;
+            if (!st.over === !p[0]) return A.SKIP;
+            st.over = !!p[0];
+            U.toast(st.over ? "OVERWRITE" : "OVERDUB");
+            overdubTick();
+            return A.OK;
+        case A.STAGE_CLEAR: return stageClearDo();
+        case A.STAGE_ERASE: return eraseDo(p[0], p[1]);
+        case A.STAGE_PATTERN:                              /* (the keys' instrument, or its cartridge there) */
+            return (p[0] << 8 | p[1]) === U.inst || M.cart(p[0]) ? prPut(p) : A.NOTMET;
+        case A.STAGE_TO_LOOP: return sendDo(p[0], p[1]);
+        case A.STAGE_FROM_LOOP: return fillDo(p[0]);
+        case A.LOOPS_TO_PATTERN:                           /* (NEW: the number free still) */
+            if (!list().length || p[0] > M.USER_LAST || (p[1] && M.patternHolds(p[0]))) return A.NOTMET;
+            return store(p[0]);
+        case A.LOOPS_FROM_PATTERN: return load(p[0], { tempo: p[1] | p[2] << 8, ticks: p[3], rpb: p[4], swing: p[5] });
+        case A.SET_STORE:                                  /* (NEW: the number free still) */
+            if (p[1] && M.state.lsets[p[0]]) return A.NOTMET;
+            return setStoreDo(p[0]);
+        case A.SET_LOAD: return setLoadDo(p[0]);
+        case A.SET_RENAME: return renameDo(p[0], p.slice(1));
+        case A.SET_DELETE: return setDeleteDo(p[0]);
+        }
+        return A.NOTMET;
+    };
+    /* LOOPS' properties as FIELD_SET (item AF_PROPS: A.LPF's fields; LPF.NEW + a mixer field a new loop's default, NEW's
+     * value with it) */
+    function propSet(f, v) {
+        const j = LS(), set = fn => A.res(U.edit(fn));
+        if (f >= A.LPF.NEW) {
+            const k = MIXF[f - A.LPF.NEW];
+            if (!k) return A.NOTMET;
+            if (M.loopsNewDef(j)[k] === v) return A.SKIP;
+            if (!U.edit(() => { j.newDef = Object.assign(M.loopsNewDef(j), { [k]: v }); j.newDefOn = true; })) return A.FULL;
+            M.loopsNewSet(k, v);                           /* (the keys on + NEW LOOP hear it) */
+            keysTell();
+            return A.OK;
+        }
+        switch (f) {
+        case A.LPF.TEMPO: v = U.clamp(v, M.TEMPO_MIN, M.TEMPO_MAX); return j.tempo === v ? A.SKIP : set(() => { j.tempo = v; });
+        case A.LPF.SWING: v = U.clamp(v, 50, 75); return j.swing === v ? A.SKIP : set(() => { j.swing = v; });
+        case A.LPF.LENGTH:
+            if (j.rows === v) return A.SKIP;
+            return v < 1 || v > maxRows() ? A.NOTMET : lengthSet(j, v);
+        case A.LPF.GRID:                                   /* (no loops, the stage empty) */
+            if (!GRIDS[v]) return A.NOTMET;
+            if (GRIDS[v][1] === j.rpb) return A.SKIP;
+            return j.list.length || stageHas() ? A.NOTMET : gridSet(v);
+        case A.LPF.QUANT: return !QL[v] ? A.NOTMET : j.quantize === QL[v] ? A.SKIP : set(() => { j.quantize = QL[v]; });
+        case A.LPF.LEGATO: return !LG[v] ? A.NOTMET : j.legato === LG[v] ? A.SKIP : set(() => { j.legato = LG[v]; });
+        case A.LPF.COUNTIN: {
+            const c = M.LOOP_COUNT_INS[v];
+            return !c ? A.NOTMET : j.countIn === c ? A.SKIP : set(() => { j.countIn = c; });
+        }
+        case A.LPF.KEYS_MONO: {                            /* (the keys' mode: how they play, how REC keeps the stage) */
+            if (!!j.nextMono === !!v) return A.SKIP;
+            const r = set(() => { j.nextMono = !!v; });
+            checkSetup();
+            return r;
+        }
+        }
+        return A.NOTMET;
+    }
+    /* FIELD_SET of LOOPS (kind REC_LOOPS): item AF_PROPS the properties, field AF_LOOP_SHIFT a loop's SHIFT; else the
+     * setups' (the FX setup, a loop's mixer column, NEW's) */
+    A.fields[A.REC.LOOPS] = (num, item, f, v) => {
+        const j = LS();
+        if (item === A.AF.PROPS) return propSet(f, v);
+        if (f === A.AF.LOOP_SHIFT) {
+            const L = j.list[item];
+            if (!L) return A.NOTMET;
+            if ((L.shift || 0) === v) return A.SKIP;
+            return A.res(U.edit(() => { L.shift = v; }));
+        }
+        return A.fieldMixer(A.REC.LOOPS, num, item, f, v);
+    };
+    A.loopsMixed = keysTell;                               /* (a LOOPS mixer field changed elsewhere: the keys through it) */
+
     /* ---------------------------------------------------------------- screen --- */
     U.register({
         name: "LOOPS", group: "PLAY", pressure,
@@ -3072,7 +3451,7 @@
         enter() { syncSel(); keysTell(); },
         /* HOME during a count-in cancels it (otherwise HOME's combination, as everywhere) */
         back() {
-            if (P.countingIn()) { P.stopCountIn(); lp.arm = null; songCancel(); U.toast("CANCELLED"); return true; }
+            if (P.countingIn()) { A.act(A.COUNT_IN_CANCEL); return true; }
             if (songOn()) {                                /* (ended at the row HOME was pressed in) */
                 const at = lp.hrow;
                 lp.hrow = null;
@@ -3134,7 +3513,7 @@
          * done, nothing for 500 ms (recQuiet); a refused REC waits for nothing. (ARP held + REC: recWith, before any of
          * this) */
         rec() {
-            if (P.countingIn()) { if (recQuiet()) return; P.stopCountIn(); lp.arm = null; songCancel(); U.toast("CANCELLED"); recDone(); return; }
+            if (P.countingIn()) { if (recQuiet()) return; A.act(A.COUNT_IN_CANCEL); recDone(); return; }
             if (lp.song && lp.song.state === "armed") { if (!recQuiet() && songStart()) recDone(); return; }
             if (recQuiet()) return;
             if (lp.adj) { U.refuse(B.REC); return; }       /* (ADJUST: REC does nothing) */
@@ -3176,7 +3555,7 @@
             if (e === E.SELECT && coarse) { moveStep(s); return; }   /* (SEL held: MOVE's step) */
             if (e === E.SELECT) {
                 const to = U.clamp(lp.sel + s, 0, topSel());
-                if (to !== lp.sel) { overdubTick(); stopWriting(); lp.sel = to; syncSel(); syncSilent(); }   /* (the stage holding notes: the loop
+                if (to !== lp.sel) A.act(A.LOOP_SELECT, [to < list().length ? to : 0xFF]);   /* (the stage holding notes: the loop
                                                          * moved to silent, the one left heard again) */
                 return;
             }
@@ -3184,23 +3563,16 @@
             if (e >= E.K1 && e <= E.K4) knobTurn(e, s, coarse);
         },
         tap(b) {
-            if (b === B.SEQ) {                             /* (CONTROL mode: the stage rests, its notes let go; back, it plays) */
-                lp.control = !lp.control;
-                if (lp.control) { overdubTick(); stopWriting(); if (P.lpStageMute) P.lpStageMute(); }
-                syncSilent();
-                U.toast(lp.control ? "KEYS: CONTROL" : "KEYS: PLAY");
-                return true;
-            }
+            if (b === B.SEQ) { A.act(A.STAGE_REST, [lp.control ? 0 : 1]); return true; }   /* (CONTROL mode: the stage rests, its
+                                                         * notes let go; back, it plays) */
             if (b === B.GLO) { props(); return true; }
             if (b === B.ENV) { carts(); return true; }
             if (b === B.SEL) { menu(); return true; }
-            if (b === B.ARP) { stageSwitch(); return true; }
+            if (b === B.ARP) { A.act(A.STAGE_POWER, [st.off ? 1 : 0]); return true; }
             if (b === B.EDIT) { editFill(); return true; }
             if (b === B.LFO) {                             /* (at its release: tapNow; ADJUST, the recorder, the stage off: nothing) */
                 if (lp.adj || prOpen() || st.off) return true;
-                st.over = !st.over;
-                U.toast(st.over ? "OVERWRITE" : "OVERDUB");
-                overdubTick();
+                A.act(A.STAGE_MODE, [st.over ? 0 : 1]);
                 return true;
             }
             return false;
@@ -3212,12 +3584,9 @@
             if (!down) {
                 if (lp.free[n]) { delete lp.free[n]; U.keyOff(n); }
                 else if (lp.held[n]) controlKey(n, false);
-                else if (offHeld(n)) offKeyUp(n);
-                else {
-                    const ins = st.keys[n] && st.keys[n].ins && !st.keys[n].into;
-                    recKeyUp(n);
-                    if (ins) { U.keyOff(n); if (!insKeys().length) insDone(); }   /* (an insert's key: its free sound ends) */
-                }
+                else if (offHeld(n)) A.act(A.LOOPS_NOTE_OFF, [n]);
+                else if (st.keys[n] && st.keys[n].rec) A.act(A.STAGE_NOTE_OFF, [n]);
+                else recKeyUp(n);                          /* (a key that writes no more: forgotten) */
                 return true;
             }
             if (U.held(B.SEQ)) U.consume(B.SEQ);
@@ -3225,8 +3594,9 @@
             const m = U.midi(n);
             if (m >= 12 && m <= 127) {
                 if (U.held(B.LFO)) U.consume(B.LFO);        /* (used: its release switches nothing) */
-                if (insOk()) { insKey(n, m); return true; }  /* (stopped, the stage on: the insert at the play position,
-                                                            * heard as the keys play freely; a key not written, not heard) */
+                if (insOk()) { A.act(A.STAGE_NOTE_ON, [m, U.keyVol(n), n, playPos()]); return true; }   /* (stopped, the stage
+                                                            * on: the insert at the play position, heard as the keys play
+                                                            * freely; a key not written, not heard) */
             }
             playKey(n, true);
             return true;

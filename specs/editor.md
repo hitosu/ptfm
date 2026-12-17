@@ -726,7 +726,9 @@ The Juno-60's sliders are read unrounded (a tape value over 255; ENV A from its 
   parts as they are, while the page is open; **PASTE** (Ctrl+V), in any AUTOMATIONS tab, puts them in order from the
   slot picked on, each with its screen; past slot `0F` nothing is pasted (`3 COPIED, 2 SLOTS FROM HERE: NOTHING
   PASTED`), and slots holding automations it would replace are asked about first (`REPLACE 2 AUTOMATIONS?`, REPLACE or
-  KEEP). Every change is a step of the tab's UNDO. No preview: an automation plays the FM-1's controls.
+  KEEP). Every change is a step of the tab's UNDO. No preview: an automation plays the FM-1's controls. The tab shows
+  CONTROLS slots (version 1); a file holding an ACTIONS slot (version 2, [files/automations.md](files/automations.md#versions))
+  is a version the page cannot read, kept as it is ([above](#fm-1)).
 - **Ranges and words** are the specs': [files/instruments.md](files/instruments.md),
   [files/commands.md](files/commands.md), [files/settings.md](files/settings.md),
   [files/midi.md](files/midi.md), [files/loops.md](files/loops.md), [files/dj.md](files/dj.md),

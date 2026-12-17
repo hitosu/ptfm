@@ -455,7 +455,8 @@ static int dx_carts(int lo, int hi)      /* the DX7 cartridges lo..hi: their pat
         if (rec_cart((uint8_t)num, &c) || c.kind != REC_DX7)
             continue;
         for (s = 0; s < c.nslots; s++) {
-            const uint8_t *p = rec_slot(&c, (uint8_t)s);
+            uint8_t sb[REC_SLOT_BUF];
+            const uint8_t *p = rec_slot(&c, (uint8_t)s, sb);
             uint8_t vc[DX7_VCED];
             char name[16];
             if (!p)
@@ -794,7 +795,8 @@ static int ju_carts(int lo, int hi)      /* the Juno-106 cartridges lo..hi: thei
         if (rec_cart((uint8_t)num, &c) || c.kind != REC_JUNO)
             continue;
         for (s = 0; s < c.nslots; s++) {
-            const uint8_t *p = rec_slot(&c, (uint8_t)s);
+            uint8_t sb[REC_SLOT_BUF];
+            const uint8_t *p = rec_slot(&c, (uint8_t)s, sb);
             uint8_t jp[JUNO_PATCH_BYTES];
             char name[16];
             if (!p)
@@ -1265,7 +1267,7 @@ static int sm_carts(int lo, int hi)      /* the sampler cartridges lo..hi: their
         if (rec_cart((uint8_t)num, &c) || c.kind != REC_SAMPLER)
             continue;
         for (k = 0; k < c.nslots; k++) {
-            const uint8_t *p = rec_slot(&c, (uint8_t)k);
+            const uint8_t *p = rec_slot(&c, (uint8_t)k, 0);
             rec_sinst_t si;
             rec_sample_t sa;
             samp_t s;
@@ -1910,7 +1912,8 @@ static int ch_carts(int lo, int hi)      /* the CHIP cartridges lo..hi: their in
         if (rec_cart((uint8_t)num, &c) || c.kind != REC_CHIP)
             continue;
         for (s = 0; s < c.nslots; s++) {
-            const uint8_t *q = rec_slot(&c, (uint8_t)s);
+            uint8_t sb[REC_SLOT_BUF];
+            const uint8_t *q = rec_slot(&c, (uint8_t)s, sb);
             chip_patch_t p;
             char name[16];
             if (!q)

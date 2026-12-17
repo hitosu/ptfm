@@ -180,6 +180,11 @@ ED_EXPORT("ed_builtin") uint8_t *edg_builtin(uint32_t i)
     ed_bi[3] = builtin_recs[i].ver;
     memcpy(ed_bi + 4, &builtin_recs[i].len, 4);
     p = (uint32_t)(uintptr_t)builtin_recs[i].data;
+    if (builtin_recs[i].pk) {           /* (a packed cartridge: its payload unpacked, read before the next call) */
+        static uint8_t whole[4096];
+        bi_read(&builtin_recs[i], 0, whole, builtin_recs[i].len);
+        p = (uint32_t)(uintptr_t)whole;
+    }
     memcpy(ed_bi + 8, &p, 4);
     return ed_bi;
 }
