@@ -1267,6 +1267,8 @@ static PLAT_COLD uint32_t store_track(const st_plan_t *pl, int n, int rows, int 
                 loops_cmd_add(&c, LP_MIX_CODE[k], mix[key]);
                 have[key] = mix[key];
             }
+            loops_cmd_add(&c, 0xD6, 0);      /* (OFF: a lane's note rings on into its next, as the song plays it:
+                                              * commands.md#new-note; after the mix, where the cell has room) */
             first = 0;
         }
         loops_enc_cell(&e, r, &c);
@@ -1354,7 +1356,8 @@ static PLAT_COLD void ld_run(const rec_pat_t *p, int lim, int k, lp_enc_t *e, ld
                 int code = c->cmd[j][0], v = c->cmd[j][1];
                 if (code == 0x14) kx = v;
                 if ((c->has & RC_NOTE) && code == 0x0E && v >> 4 == 0xD) dl = v & 15;   /* (a note off's too) */
-                else if (!(note && (ld_keep(code, v) || mix_key(code) >= 0)) && code != 0x14) d->cmds++;
+                else if (!(note && (ld_keep(code, v) || mix_key(code) >= 0)) && code != 0x14 &&
+                         !(code >= 0xD4 && code <= 0xD7)) d->cmds++;   /* (NEW NOTE's: a loop rings on, as OFF) */
             }
             if (((c->has & RC_NOTE) || kx >= 0) && on[t] >= 0) {
                 int L = on[t] >> 2, l = on[t] & 3, tick = c->has & RC_NOTE ? dl : kx;

@@ -10,6 +10,8 @@ instruments play their rows, and LOOPS' loops keep their notes as a pattern's tr
 - **A cell** is one track's entry in one row: a note (`C-4`; `---` none; `===` note off), an
   instrument (`0B:05`), a volume (`7F`) and **up to four commands** (`A04`, `ACC`). Trackers call
   them effects; here they are commands (CMD), since FX means the audio effects.
+- **A track plays one note at a time:** its next note cuts the note before, unless a NEW NOTE command says the note
+  goes on held, rings on or fades out ([commands.md](commands.md#new-note)).
 - **Every tracker cell fits:** a MOD, S3M or XM cell becomes one cell, its effect and an XM volume
   column's effect as two commands ([commands.md](commands.md#tracker-effects)).
 
@@ -66,12 +68,12 @@ A head byte, then the fields it announces, in this order:
 - **An instrument that does not exist** (an empty slot, a deleted cartridge or built-in,
   [references.md](references.md#a-reference-to-nothing)) plays as a silent engine, in whichever of the three ways
   above it is named. The cell is a cell like any other and every rule applies: it becomes the track's instrument
-  (the track's parameters dropped, as for any other instrument), its note releases the note before as any note does
-  and leaves its tail as it was, its volume and commands work, MIDI OUT sends the note, the FILTER's envelope keyed
+  (the track's parameters dropped, as for any other instrument), its note ends the note before as any note does
+  ([commands.md](commands.md#new-note)), its volume and commands work, MIDI OUT sends the note, the FILTER's envelope keyed
   to the track fires and is held until the note ends ([../ui/screens/fx.md](../ui/screens/fx.md)); only no voice
   sounds. The cells after it that name no instrument play it too, silent, until one names another. A portamento
   onto it (3xx, 5xx, the volume column's Fx) starts no note, as onto any other instrument: the sounding note glides
-  on. LEG onto it is a plain note ([commands.md](commands.md#legato)): silent, releasing the one before.
+  on. LEG onto it is a plain note ([commands.md](commands.md#legato)): silent, ending the one before as any note does.
 - **Volume:** `7F` plays the instrument at its own level; no volume, the instrument's default. A DX7 note's
   volume at its start is its modulators' velocity too: louder, brighter ([instruments.md](instruments.md#dx7)).
   Volumes of 0-64 (MOD, S3M, XM) convert exactly both ways: v becomes 2v, 64 becomes `7F`; back,
@@ -104,5 +106,8 @@ A head byte, then the fields it announces, in this order:
   (its note, + x, + y semitones, a tick each); `Axy` slides its volume (x up, y down, 2 a tick, but on its starts).
   The note's end stops them; a layer still to start never does. The keys, the arpeggiator and a song's FUSION cells
   play them alike.
+- **A layer's NEW NOTE:** `CUT`, `CON`, `OFF` and `\xx` in a layer's row say what that layer does when the song
+  track's next note comes; a command in the song's cell sets every layer of its note
+  ([commands.md](commands.md#new-note)). The keys never cut: a key's layers are its own.
 - **EDIT STEP 0:** a pattern made from a FUSION slot starts with EDIT STEP 0, so the cursor stays on the
   key's row while its layers are written; every other new pattern starts with 1.

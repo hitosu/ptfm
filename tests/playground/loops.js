@@ -1998,8 +1998,9 @@ module.exports = async t => {
         ok([0, 4, 8, 12].every(r => pc(r, 0) && pc(r, 0).note === 60 && pc(r, 0).inst === 0xF000) && pc(2, 0).note === M.OFF,
            "... the repeats written out, each note naming its instrument");
         ok(pc(0, 1).note === 64 && pc(0, 1).inst === 0xF001 && pc(0, 1).cmds.some(x => x.c === 0x80 && x.v === 0x40) && pc(0, 2).note === 67 &&
-           pc(0, 2).cmds.some(x => x.c === 0x80 && x.v === 0x40) && !pc(0, 0).cmds.length,
-           "... a loop's mix as commands with its first note on a track (=LEVEL 40), none where it is plain");
+           pc(0, 2).cmds.some(x => x.c === 0x80 && x.v === 0x40) && pc(0, 0).cmds.length === 1 && pc(0, 0).cmds[0].c === 0xD6 &&
+           pc(0, 1).cmds[pc(0, 1).cmds.length - 1].c === 0xD6,
+           "... a loop's mix as commands with its first note on a track (=LEVEL 40), none where it is plain; OFF (NEW NOTE) on every note, last");
         await menuPick("SAVE TO PATTERN");
         U.top().sel = 1 + M.patternNums().indexOf(free); await t.tap("SEL");
         ok(t.top() === "question" && U.top().lines.join("/") === "PATTERN " + M.hex(free) + " IS NOT EMPTY/REPLACE IT WITH THE LOOPS?",
@@ -3482,16 +3483,16 @@ module.exports = async t => {
            pc(p0, 4, 0) && pc(p0, 4, 0).note === M.OFF && pc(p0, 12, 0) && pc(p0, 12, 0).note === M.OFF, "RECORD LIVE: ... loop 00's notes on track 0, each naming its instrument");
         ok([0, 4, 8].every(r => pc(p0, r, 1) && pc(p0, r, 1).note === 64 && pc(p0, r, 1).inst === 0xF001) && ends(pc(p0, 9, 1)) &&
            !pc(p0, 12, 1) && !pc(p0, 10, 1), "RECORD LIVE: ... loop 01's repeats on track 1, left out from row 9 (its mute), its note ending there");
-        ok(pc(p0, 5, 2) && pc(p0, 5, 2).note === k0 && !pc(p0, 5, 2).cmds.length && pc(p0, 5, 2).inst === U.inst && pc(p0, 5, 2).vol === U.set("KEYS VOLUME") && pc(p0, 7, 2) &&
-           pc(p0, 7, 2).note === M.OFF, "RECORD LIVE: ... the keys as they land on the stage (ROW: 5.33 on 5, its note off on 7), in the current instrument");
+        ok(pc(p0, 5, 2) && pc(p0, 5, 2).note === k0 && pc(p0, 5, 2).cmds.length === 1 && pc(p0, 5, 2).cmds[0].c === 0xD6 && pc(p0, 5, 2).inst === U.inst && pc(p0, 5, 2).vol === U.set("KEYS VOLUME") && pc(p0, 7, 2) &&
+           pc(p0, 7, 2).note === M.OFF, "RECORD LIVE: ... the keys as they land on the stage (ROW: 5.33 on 5, its note off on 7), in the current instrument, with OFF (NEW NOTE)");
         ok(pc(p0, 16, 2) && pc(p0, 16, 2).note === k4 && pc(p0, 18, 2) && pc(p0, 18, 2).note === M.OFF, "RECORD LIVE: ... 4 ROWS: 14.33 on row 16, its note off on 18");
         ok(has(pc(p0, 11, 0), 0x80, 0x50), "RECORD LIVE: ... loop 00's mix turned: =80 50 on its track at its row (11)");
         ok(cmdRow(p0, 3, 0xAE, 5) && cmdRow(p0, 6, 0xC5, 6) && cmdRow(p0, 13, M.fxCode("REVERB", 3), 70) && cmdRow(p0, 15, 0x0F, 0x40),
            "RECORD LIVE: ... DELAY switched on (#ON 05, row 3), a punch-in of 6 rows (!04, row 6), REVERB MIX turned (row 13), the tempo (F40, row 15)");
         let empty = true, hush = true;
         for (let r = 16; r < 32; r++) empty = empty && !pc(p0, r, 1);
-        ok(pc(p0, 16, 0) && pc(p0, 16, 0).note === 60 && !pc(p0, 16, 0).cmds.length && empty, "RECORD LIVE: ... the loops' next pass (row 16): loop 01 " +
-           "still muted, no commands");
+        ok(pc(p0, 16, 0) && pc(p0, 16, 0).note === 60 && pc(p0, 16, 0).cmds.length === 1 && pc(p0, 16, 0).cmds[0].c === 0xD6 && empty, "RECORD LIVE: ... the loops' next pass (row 16): loop 01 " +
+           "still muted, no commands but OFF");
         ok(pc(p0, 21, 2) && pc(p0, 21, 2).note === k0 && pc(p0, 23, 2) && pc(p0, 23, 2).note === M.OFF && pc(p0, 32, 2) && pc(p0, 32, 2).note === k4 && pc(p0, 34, 2) &&
            pc(p0, 34, 2).note === M.OFF, "RECORD LIVE: ... the stage's notes as they sound each cycle");
         for (let r = 36; r <= 38; r++) hush = hush && !pc(p0, r, 0) && !pc(p0, r, 2);

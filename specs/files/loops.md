@@ -41,7 +41,8 @@ the solos ([below](#sets)).
   sounding note glides to such a volume over its row, a share every 64 frames, there as the row ends: not a pattern's
   rule, where a volume sets it at the row); with QUANTIZE REAL TIME, note delays (`EDx`) and
   key offs (`Kxx`); a MONO loop's glides and legatos (a TB-303's `SLD`, elsewhere `3xx` or `LEG`). No other command
-  ([commands.md](commands.md)): a loop holds no knob turns, FX or punch-ins (RECORD LIVE writes those into its song).
+  ([commands.md](commands.md)): a loop holds no knob turns, FX or punch-ins (RECORD LIVE writes those into its song),
+  nor NEW NOTE's commands: a lane's note always rings on into its next ([commands.md](commands.md#new-note)).
 - **The setup:** TEMPO, TICKS A ROW, the grid, SWING, QUANTIZE, MONO LEGATO, COUNT-IN, the keys' mode (MONO or
   POLY: how the keys play on LOOPS and how REC keeps the stage), VIEW, K1-K4's jobs, a new loop's defaults (the mix NEW
   starts from), LOOPS' own FX setup (METRONOME included), the selected loop, so LOOPS comes back as it was left.

@@ -32,6 +32,8 @@ void ui_cmd_text(uint8_t c, uint8_t v, char *out)
     if (c == 0xC1) { strcpy(out, T("SLD")); return; }
     if (c == 0xC2) { strcpy(out, T("A+S")); return; }
     if (c == 0xD3) { strcpy(out, T("LEG")); return; }
+    if (c >= 0xD4 && c <= 0xD6) { strcpy(out, c == 0xD4 ? T("CUT") : c == 0xD5 ? T("CON") : T("OFF")); return; }
+    if (c == 0xD7) { ui_fmt(out, 4, "\\%02X", v); return; }
     if (c >= 0xC3 && c <= 0xD2) { ui_fmt(out, 4, "!%02X", v); return; }
     ui_fmt(out, 4, "%c%02X", c < 36 ? B36[c] : '?', v);
 }

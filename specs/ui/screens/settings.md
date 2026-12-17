@@ -180,7 +180,7 @@ notes sounding, at any count.
 - **A ghost is a note as any:** the player finds, holds, follows, lets go, legatos, bends, levels and cuts it by
   every rule, as a sounding note: by its track and note count, its lane and the stage's column mark, its key, a
   FUSION runner's layer; a note off while it is its track's latest (its volume slides and glide going on through
-  it); LEG, 3xx, a lane's legato and glide; NOTE CUT, all sound off, CUT, a FUSION layer's ECx, DJ's cuts at the end
+  it); LEG, 3xx, a lane's legato and glide; NOTE CUT, NEW NOTE's cut and fade, all sound off, CUT, a FUSION layer's ECx, DJ's cuts at the end
   of a BRAKE, BACKSPIN, ECHO OUT or REVERB OUT, K1's restart, the second replay's tracks moving; LOOPS' MOVE and
   REC's hand-over (a lane's ghosts with it, let go ones too, as its tails), a new loop's track; FILTER's envelope
   counts a held ghost ([fx.md](fx.md#filters-envelope)). What its engine would hold its voice keeps: its pitch (a

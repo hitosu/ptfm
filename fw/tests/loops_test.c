@@ -592,11 +592,13 @@ static void t_store_load(void)
         rep &= pat_cell(0x10, r, 0, &c) && c.note == 60 && (c.has & RC_INS) && c.cart == 0xF0 && !c.slot && c.vol == 100 &&
                pat_cell(0x10, r + 2, 0, &c) && c.note == REC_NOTE_OFF;
     CHECK(rep, "... the repeats written out, each note naming its instrument");
-    CHECK(pat_cell(0x10, 0, 1, &c) && c.note == 64 && c.cart == 0xF0 && c.slot == 1 && pat_cmd(&c, 0x80) == 0x40 && c.n == 1 &&
-          pat_cell(0x10, 0, 2, &c) && c.note == 67 && pat_cmd(&c, 0x80) == 0x40 && pat_cell(0x10, 12, 1, &c) && !c.n &&
-          pat_cell(0x10, 0, 0, &c) && !c.n, "... a loop's mix as commands with its first note on a track (=80 40), none where "
-          "it is plain");
-    CHECK(p.trk[0][0] == 0xF0 && p.trk[0][1] == 60 && p.trk[0][2] == 0xF0 && p.trk[0][3] == 0 && (p.trk[0][7] & 0x60) == 0x20,
+    CHECK(pat_cell(0x10, 0, 1, &c) && c.note == 64 && c.cart == 0xF0 && c.slot == 1 && pat_cmd(&c, 0x80) == 0x40 && c.n == 2 &&
+          c.cmd[1][0] == 0xD6 && pat_cell(0x10, 0, 2, &c) && c.note == 67 && pat_cmd(&c, 0x80) == 0x40 && pat_cell(0x10, 12, 1, &c) &&
+          c.n == 1 && c.cmd[0][0] == 0xD6 && pat_cell(0x10, 0, 0, &c) && c.n == 1 && c.cmd[0][0] == 0xD6,
+          "... a loop's mix as commands with its first note on a track (=80 40), none where it is plain; every note with OFF "
+          "(NEW NOTE), last");
+    CHECK(p.trk[0][0] == 0xF8 && p.trk[0][1] == 60 && p.trk[0][2] == 0xF0 && p.trk[0][3] == 0 && p.trk[0][5] == 0xD6 &&
+          (p.trk[0][9] & 0x60) == 0x20,
           "... the instrument in full at its first appearance on a track, the same after it (the EDITOR's bytes)");
     /* back: a loop an instrument (two tracks of one: its lanes), its mix from the = commands */
     lp_timing_t tm = {150, 6, 4, 50};
@@ -703,11 +705,11 @@ static void t_stops_ticks(void)
     mk_loop(0xF001, 16, 16, 1, M1, 2);
     loops_set_mix(1, RM_PAN, 0x30);
     CHECK(loops_store(0x31, &left) == LP_OK && !rec_pattern(0x31, &p) && p.ntrk == 1 && pat_cell(0x31, 0, 0, &c) && c.note == 64 &&
-          pat_cmd(&c, 0x08) == 0x30 && c.n == 1 && pat_cell(0x31, 8, 0, &c) && c.note == 60 && pat_cmd(&c, 0x08) == 0x80 && c.n == 1,
+          pat_cmd(&c, 0x08) == 0x30 && c.n == 2 && pat_cell(0x31, 8, 0, &c) && c.note == 60 && pat_cmd(&c, 0x08) == 0x80 && c.n == 2,
           "SAVE TO PATTERN: a shared track's mix commands in time order (row 0 PAN 30, row 8 back to PAN 80)");
     loops_set_mix(0, RM_PAN, 0x30);
-    CHECK(loops_store(0x32, &left) == LP_OK && pat_cell(0x32, 0, 0, &c) && pat_cmd(&c, 0x08) == 0x30 && c.n == 1 &&
-          pat_cell(0x32, 8, 0, &c) && !c.n, "... both PAN 30: the first in time brings it, the second nothing");
+    CHECK(loops_store(0x32, &left) == LP_OK && pat_cell(0x32, 0, 0, &c) && pat_cmd(&c, 0x08) == 0x30 && c.n == 2 &&
+          pat_cell(0x32, 8, 0, &c) && c.n == 1 && c.cmd[0][0] == 0xD6, "... both PAN 30: the first in time brings it, the second nothing");
     /* LOAD: a key off alone (a REAL TIME note's end) through SAVE TO PATTERN and back: the key off kept at its tick */
     fresh();
     static const tc_t K0[2] = {{0, 0, 60, 100, 0, 0}, {2, 0, 0, 0, 0x14, 0x03}};

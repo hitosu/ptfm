@@ -133,6 +133,11 @@ PTFM.cmds = (function () {
     add("SLD", 0xC1, null, "SLIDE", 0, () => "SLIDE");
     add("A+S", 0xC2, null, "ACCENT + SLIDE", 0, () => "ACCENT + SLIDE");
     add("LEG", 0xD3, null, "LEGATO", 0, () => "LEGATO");   /* (commands.md#legato) */
+    /* what the track's current note does when its next note comes (commands.md#new-note) */
+    add("CUT", 0xD4, null, "NEW NOTE: CUT", 0, () => "NEW NOTE: CUT");
+    add("CON", 0xD5, null, "NEW NOTE: CONTINUE", 0, () => "NEW NOTE: CONTINUE");
+    add("OFF", 0xD6, null, "NEW NOTE: NOTE OFF", 0, () => "NEW NOTE: NOTE OFF");
+    add("\\", 0xD7, null, "NEW NOTE: FADE", 2, v => "NEW NOTE: FADE " + (v || 1) + (v > 1 ? " TICKS" : " TICK")).min = 1;
     /* the punch-ins (commands.md, Punch-ins), in the keys' order: the value is the rows its key is
      * held, 01-FF (00 is never written) */
     const PUNCHES = ["LOOP 1/4", "LOOP 1/8", "LOOP 1/16", "LOOP 1/32", "STUTTER 1/16T", "BIT CRUSH", "GATE 1/16",
@@ -178,6 +183,8 @@ PTFM.cmds = (function () {
         if (x.c === 0xC1) return "SLD";
         if (x.c === 0xC2) return "A+S";
         if (x.c === 0xD3) return "LEG";
+        if (x.c >= 0xD4 && x.c <= 0xD6) return ["CUT", "CON", "OFF"][x.c - 0xD4];
+        if (x.c === 0xD7) return "\\" + H(x.v);
         if (C.punch(x) >= 0) return "!" + H(x.v);
         return x.c.toString(36).toUpperCase() + H(x.v);
     };

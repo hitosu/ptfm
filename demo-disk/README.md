@@ -324,6 +324,7 @@ read).
 | `tools/fusion.py` | the FUSION cartridge |
 | `tools/songs.py` | the songs and the DJ loops (written with `compose.py`; riffs and arpeggios follow the chords on the key's scale: `theory.py`; ADVENTURE's and CHIP LOOP's cells kept as made, in `tools/chip_songs.json`) |
 | `tools/index.py` | `index.json` and `CREDITS.md` (the cartridges' numbers and the songs: `catalog.py`) |
+| `tools/tails.py --render BIN` | `OFF` on every note still heard when its track's next note starts (a new note cuts the one before: the songs sound as they were made), from the player on the PC (BIN: `fw/tests/sound/render.c` as `fw/tests/run_sound.sh` builds it, its `--tails`); run from `ptfm/` |
 | `tools/check.py` | checks every reference, limit, command, level, licence and sample, and prints the most voices each song sounds at once, every release counted until it is 60 dB down (`voices.py`, with the engines' measured times in `catalog.py`; `peaks.py` shows what sounds at a song's most; a looping song is counted round twice); more than 16, the largest pool, is a problem, and more than 4 in a DJ loop |
 
 **The sources** (each tool records the commit or file it was made from in the works' `source`):

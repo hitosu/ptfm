@@ -38,8 +38,6 @@ static void make(int k, const cell_t *c, int n)
         int skip = c[i].row - row;
         pat[at++] = (uint8_t)((c[i].note ? 0x80 : 0) | (c[i].cart >= 0 ? 0x60 : 0) | (c[i].vol >= 0 ? 0x10 : 0) |
                               (c[i].ncmd ? 0x08 : 0) | (skip < 7 ? skip : 7));
-        if (skip >= 7)                   /* (7: the skip in a byte of its own) */
-            pat[at++] = (uint8_t)skip;
         if (c[i].note)
             pat[at++] = (uint8_t)c[i].note;
         if (c[i].cart >= 0) {
@@ -60,6 +58,8 @@ static void make(int k, const cell_t *c, int n)
                 pat[at++] = c[i].cmd[j][1];
             }
         }
+        if (skip >= 7)                   /* (7: the skip in a byte of its own, the cell's last) */
+            pat[at++] = (uint8_t)skip;
         row = c[i].row + 1;
     }
     pat[at++] = 0;

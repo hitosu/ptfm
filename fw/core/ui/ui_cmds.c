@@ -34,6 +34,8 @@ const ui_entry_t UI_ENTRIES[] = {
     EN(TX("SLIDE TO NOTE"), 0x2D, -1, 1),
     EN(TX("ACCENT"), 0xC0, -1, 0), EN(TX("SLIDE"), 0xC1, -1, 0), EN(TX("ACCENT + SLIDE"), 0xC2, -1, 0),
     EN(TX("LEGATO"), 0xD3, -1, 0),
+    EN(TX("NEW NOTE: CUT"), 0xD4, -1, 0), EN(TX("NEW NOTE: CONTINUE"), 0xD5, -1, 0),
+    EN(TX("NEW NOTE: NOTE OFF"), 0xD6, -1, 0), {TX("NEW NOTE: FADE"), 0xD7, -1, 2, 1},
     {TX("LOOP 1/4"), 0xC3, -1, 2, 1}, {TX("LOOP 1/8"), 0xC4, -1, 2, 1}, {TX("LOOP 1/16"), 0xC5, -1, 2, 1},
     {TX("LOOP 1/32"), 0xC6, -1, 2, 1}, {TX("STUTTER 1/16T"), 0xC7, -1, 2, 1}, {TX("BIT CRUSH"), 0xC8, -1, 2, 1},
     {TX("GATE 1/16"), 0xC9, -1, 2, 1}, {TX("GATE 1/32"), 0xCA, -1, 2, 1}, {TX("LOW-PASS SWEEP"), 0xCB, -1, 2, 1},
@@ -303,6 +305,9 @@ void ui_cmd_words(uint8_t c, uint8_t v, int engine, char *o, int max)
     case 0xC1: ui_fmt(o, max, "%s", T("SLIDE")); return;
     case 0xC2: ui_fmt(o, max, "%s", T("ACCENT + SLIDE")); return;
     case 0xD3: ui_fmt(o, max, "%s", T("LEGATO")); return;
+    case 0xD4: case 0xD5: case 0xD6: ui_fmt(o, max, "%s", T(UI_ENTRIES[ui_cmd_entry(c, v)].name)); return;
+    case 0xD7: ui_fmt(o, max, "%s %d%s", T(UI_ENTRIES[ui_cmd_entry(c, v)].name), v ? v : 1, v > 1 ? T(" TICKS") : T(" TICK"));
+        return;
     default: break;
     }
     if (c >= 0x24 && c <= 0x2D) {
@@ -324,7 +329,9 @@ static const txt_t SHORT[][2] = {
     {TX("EXTRA FINE UP"), TX("XFINE UP")}, {TX("EXTRA FINE DOWN"), TX("XFINE DN")}, {TX("VOL SLIDE DOWN"), TX("VOL DOWN")},
     {TX("VOL SLIDE UP"), TX("VOL UP")}, {TX("FINE VOL DOWN"), TX("FINE VOL-")}, {TX("FINE VOL UP"), TX("FINE VOL+")},
     {TX("VIBRATO SPEED"), TX("VIB SPEED")}, {TX("VIBRATO DEPTH"), TX("VIB DEPTH")}, {TX("PAN SLIDE LEFT"), TX("PAN LEFT")},
-    {TX("PAN SLIDE RIGHT"), TX("PAN RIGHT")}, {TX("ACCENT + SLIDE"), TX("ACC+SLIDE")}, {TX("STUTTER 1/16T"), TX("STUTTER")},
+    {TX("PAN SLIDE RIGHT"), TX("PAN RIGHT")}, {TX("ACCENT + SLIDE"), TX("ACC+SLIDE")},
+    {TX("NEW NOTE: CUT"), TX("NEW CUT")}, {TX("NEW NOTE: CONTINUE"), TX("NEW CONT")}, {TX("NEW NOTE: NOTE OFF"), TX("NEW OFF")},
+    {TX("NEW NOTE: FADE"), TX("NEW FADE")}, {TX("STUTTER 1/16T"), TX("STUTTER")},
     {TX("HALF SPEED"), TX("HALF SPD")}, {TX("LOW-PASS SWEEP"), TX("LP SWEEP")}, {TX("HIGH-PASS SWEEP"), TX("HP SWEEP")},
     {TX("ECHO THROW"), TX("ECHO THRW")}, {TX("REVERB SWELL"), TX("REV SWELL")}, {TX("VINYL STOP"), TX("VINYL STP")},
     {TX("OSC KEY SYNC"), TX("OSC SYNC")}, {TX("LFO KEY SYNC"), TX("LFO SYNC")}, {TX("PITCH MOD SENS"), TX("PITCH MOD")},

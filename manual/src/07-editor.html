@@ -360,6 +360,13 @@ instead of stopping dead.</td></tr>
 F twice; 0 and 8 leave it. A roll that fades or builds.</td></tr>
 <tr><td>9xx</td><td>SAMPLE OFFSET</td><td>Sampler instruments: the sample starts xx × 256 samples in, from its START,
 so a long sample can be started in its middle.</td></tr>
+<tr><td>CUT</td><td>NEW NOTE: CUT</td><td>On a note: the track's next note cuts it dead, as a new note does by
+default (<a href="#editor-new-note">below</a>). Its place for a note with no other command, or on an empty cell.</td></tr>
+<tr><td>CON</td><td>NEW NOTE: CONTINUE</td><td>The track's next note leaves this one held, sounding on with it; a note off
+(<samp>===</samp>), KEY OFF or NOTE CUT on the track later lets it go.</td></tr>
+<tr><td>OFF</td><td>NEW NOTE: NOTE OFF</td><td>The track's next note lets this one go: it fades by its own release, as a
+key let go.</td></tr>
+<tr><td>\xx</td><td>NEW NOTE: FADE</td><td>The track's next note fades this one out over xx ticks (\08: 8 ticks).</td></tr>
 <tr><td>LEG</td><td>LEGATO</td><td>On a note: the note the track still holds moves to this one with no new attack, its
 envelope going on. Only with the same instrument; a TB-303 needs SLD on the note before; a FUSION instrument always
 starts a new note.</td></tr>
@@ -409,6 +416,26 @@ dim.</li>
 <li>A command for what you are editing right now (an effect on FX, the mixer, an instrument's edit page, a song's
 properties) is skipped while you edit it, so nothing jumps under your hands.</li>
 <li><kbd>EDIT</kbd> (the note editor) says each command in words.</li>
+</ul>
+</section>
+
+<section class="topic" id="editor-new-note">
+<h3>A new note cuts the one before</h3>
+<p>A track plays one note at a time: its next note cuts the note before, release and all (a 1.5 ms fade, no click), as the
+classic trackers do, so a long release never smears into the next note. NEW NOTE's commands, on the note before, say otherwise:</p>
+<ul>
+<li><b>CON</b> keeps it held, sounding on beside the new one (a chord built a note at a time, a drone under a line);
+<b>OFF</b> lets it go by its own release, as if its key were let go; <b>\xx</b> fades it out over xx ticks.</li>
+<li>The command goes on the note's own row or on any later row of the track before the next note: on a row with a note
+it is that note's, on a row without one it is for the note sounding.</li>
+<li>Notes kept so sounding are let go by a note off (<samp>===</samp>) or KEY OFF on the track, and cut by NOTE CUT
+(<samp>EC0</samp> cuts them at once); the song's stop and CUT end them too.</li>
+<li>A FUSION instrument's notes cut every layer of the note before; a layer can carry its own CON, OFF or \xx in the
+FUSION pattern, and a command in the song's cell stands for all the layers.</li>
+<li>A TB-303 plays one note anyway (SLD glides into the next); the commands do nothing on it.</li>
+<li>The keys, and the loops in LOOPS, are not touched: their notes ring on as ever. SAVE TO PATTERN and RECORD LIVE
+write OFF on every note (where its cell has room), so what they write sounds as it was played.</li>
+<li>A song made before this (by an older PT/FM) plays with the cut now; OFF on its notes brings back the old ringing.</li>
 </ul>
 </section>
 

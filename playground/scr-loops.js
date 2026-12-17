@@ -1174,6 +1174,8 @@
             else c.note = M.OFF;
         });
         for (const e of es) if (e.k === "mix" && c.cmds.length < 4) c.cmds.push({ c: e.code, v: e.v });
+        if (n && c.cmds.length < 4) c.cmds.push({ c: 0xD6, v: 0 });   /* (OFF: it rang on as it sounded, as the song plays
+                                                                       * it; after its key off and mix, where there is room) */
         return c;
     }
     /* the pattern lv.done, its rows up to end (LIVE_ROWS whole; less: the song ended there, its last pattern that long),
@@ -2195,6 +2197,8 @@
                     d.inst = L.inst;
                     if (first) for (const [k, code] of [["lvl", 0x80], ["pan", 0x08], ["dly", 0x82], ["rev", 0x83], ["cho", 0x81], ["dck", 0x84]])
                         if (want[k] !== have[k] && d.cmds.length < 4) { d.cmds.push({ c: code, v: want[k] }); have[k] = want[k]; }
+                    if (d.cmds.length < 4) d.cmds.push({ c: 0xD6, v: 0 });   /* (OFF: a lane's note rings on into its next,
+                                                         * as the song plays it; after the mix, where there is room) */
                     first = false;
                 }
                 p.cells[r * 16 + t] = d;
@@ -2263,7 +2267,8 @@
                     prev = last;
                     last = null;
                 }
-                for (const x of c.cmds) if (!(note && (KEEP(x) || MIX[x.c] != null)) && !(x.c === 0x14) && !DL(x)) cmds++;
+                for (const x of c.cmds) if (!(note && (KEEP(x) || MIX[x.c] != null)) && !(x.c === 0x14) && !DL(x) &&
+                    !(x.c >= 0xD4 && x.c <= 0xD7)) cmds++;   // (NEW NOTE's: a loop rings on, as OFF)
                 if (!note || inst == null) continue;
                 const mix = {};
                 for (const x of c.cmds) if (MIX[x.c] != null) mix[MIX[x.c]] = x.v;

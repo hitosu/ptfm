@@ -577,8 +577,8 @@
             if (typeof e.code === "string") {
                 const g = { PARAM: 5, MIXER: 6, FX: 7 }[e.code];
                 for (const c of C.codes(e.code, engine)) out.push({ c, g });
-            } else out.push({ c: e.code, sub: e.sub,   /* (LEG in ACC / SLD / A+S's group) */
-                              g: e.code < 0x24 ? 1 : e.code < 0x30 ? 2 : e.code < 0xC3 || e.code === 0xD3 ? 3 : 4 });
+            } else out.push({ c: e.code, sub: e.sub,   /* (LEG and NEW NOTE's in ACC / SLD / A+S's group) */
+                              g: e.code < 0x24 ? 1 : e.code < 0x30 ? 2 : e.code < 0xC3 || e.code >= 0xD3 ? 3 : 4 });
         }
         return out;
     }

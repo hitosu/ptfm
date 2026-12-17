@@ -204,8 +204,9 @@ playground), and its item leaves this file: the specs and the proposals are the 
     the samples' C5 rates, patterns over 128 rows split. Compressed samples (IT 2.14 / 2.15) need a decoder. A
     sample's sustain loop is what the sampler's loop already is. An instrument whose keys pick other samples or
     other notes: an instrument a sample, the cells' notes moved.
-  - What is lost or only near: new note actions and duplicate checks (a track's next note lets the previous one
-    ring on, which comes near), the pan, pitch and filter envelopes, the resonant filters (`Zxx`, an instrument's
+  - What maps: an instrument's new note action and `S73`-`S76` become NEW NOTE's commands (`CUT`, `CON`, `OFF`,
+    `\xx`, [files/commands.md](files/commands.md#new-note)) on the notes, `S70`-`S72` the track's `===` and `ECx`.
+  - What is lost or only near: duplicate checks, the pan, pitch and filter envelopes, the resonant filters (`Zxx`, an instrument's
     cutoff), auto-vibrato, panbrello, random volume and pan; channel volume (`M`, `N`) and tempo slides (`T0x`,
     `T1x`) approximated.
   - Decided: **channels past 16 are folded into the 16 tracks,** for every module kind (MOD, S3M and XM keep the

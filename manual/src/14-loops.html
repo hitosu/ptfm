@@ -443,6 +443,8 @@ LENGTH or a change to a loop never moves what was written; the notes go where th
 <li>With the stage on, the keys are written as the stage keeps them, on QUANTIZE's lines (though you hear them at
 once); with it off, or while the loops are
 silent, as played. A FUSION note is written as one note.</li>
+<li>Every note is written with <b>OFF</b> (NEW NOTE: NOTE OFF), so the song's next note on its track lets it go and its
+tail rings on as you heard it. OFF comes after the note's other commands; a cell already holding four goes without.</li>
 <li>Started by REC or a note with the loops stopped, they stay stopped until PLAY.</li>
 <li>LOAD FROM PATTERN and LOAD A SET leave the loops silent at their start, as the song's time goes on; PLAY brings
 them on.</li>
@@ -463,11 +465,12 @@ number free it is refused (<samp class="msg">NO SONG NUMBER FREE</samp>).</li>
 <figure data-shot="loops-save-to"><figcaption>SAVE TO PATTERN: the pattern list, NEW first.</figcaption></figure>
 <dl class="params">
 <dt>SAVE TO PATTERN</dt><dd>Writes one pattern of the loops' length: every loop as it is heard, repeats written out,
-each note with its instrument, and each loop's mix (<samp class="msg" data-t="LOOPS STORED IN PATTERN #">LOOPS STORED
+each note with its instrument and OFF (where its cell has room), so its tail rings on into the next as in the loop, and each loop's mix (<samp class="msg" data-t="LOOPS STORED IN PATTERN #">LOOPS STORED
 IN PATTERN 2A</samp>). Pick NEW or a pattern; a pattern that is not empty asks first. The stage is not written.</dd>
 <dt>LOAD FROM PATTERN</dt><dd>Turns a pattern into loops, a loop an instrument, replacing the loops after a question
 (<samp class="msg" data-t="PATTERN # IN LOOPS: # LOOPS">PATTERN 2A IN LOOPS: 3 LOOPS</samp>). The length is the
-pattern's, in whole bars; what does not fit 16 loops of 4 notes is left out and said. The loops stop at their start;
+pattern's, in whole bars; what does not fit 16 loops of 4 notes is left out and said, and so are NEW NOTE's commands
+(a loop's notes ring on). The loops stop at their start;
 the stage stays. When the memory for edits cannot hold the new loops, it is refused before anything stops
 (<samp class="msg">MEMORY FOR EDITS IS FULL</samp>): LOOPS stays as it was and plays on.</dd>
 </dl>

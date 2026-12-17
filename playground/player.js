@@ -77,7 +77,7 @@ PTFM.player = (function () {
      * volume (up x, down y, each tick but the first). A song's layers name their cell (fcell: the FUSION instrument, its
      * pattern, the row, the track, the cell's note): a layer's ghost is checked against it again at its return. A loop's
      * lane's layers are its lane's (lane): they keep their own commands */
-    const fusionRuns = {};
+    const fusionRuns = {}, fusionNna = {};   /* (a song's layer's own NEW NOTE, by its id) */
     function fusionRow(id, p, midi, vol, track, t, song, fref, fpat, lane) {
         if (!p || midi >= p.rows) return null;
         t = t == null ? now() : t;
@@ -96,6 +96,8 @@ PTFM.player = (function () {
                 on: false, gone: false, onT: 0,
                 fcell: song && !lane && track >= 0 && fref != null ? { ref: fref, pat: fpat, row: midi, k, note: c.note } : null,
             });
+            const own = song && !lane && track >= 0 && M.instType(ins) !== "TB303" ? nnaOf(c.cmds) : null;
+            if (own) fusionNna[id + "/" + k] = own;
         }
         fusionIds[id] = cells.map(x => x.sub);
         fusionRuns[id] = { cells, track, n: 0, t, song, lane };
@@ -171,7 +173,8 @@ PTFM.player = (function () {
         return { k, inst: null, note: 60, vid: null, fol: null, vol: 64, pan, panAdd: 0, pitch: 60 * 64, target: 60 * 64, cmds: [],
                  cell: null, fx: 0, retrig: 0, vibAdd: 0, tremAdd: 0, arpAdd: 0, vibPh: 0, vibSpd: 0, vibDep: 0, vibType: 0,
                  tremPh: 0, tremSpd: 0, tremDep: 0, tremType: 0, panbPh: 0, panbSpd: 0, panbDep: 0,
-                 mem: {}, slide: false, gliss: false, sent: { bend: 0, vol: -1, pan: -1 }, offset: 0, seed: (k + 1) * 0xABCDEF };
+                 mem: {}, slide: false, gliss: false, sent: { bend: 0, vol: -1, pan: -1 }, offset: 0, seed: (k + 1) * 0xABCDEF,
+                 nna: null, nnaRow: null, insNew: false, bg: [] };
     }
     /* s.timing: a pattern played at a timing of its own (LOOPS' LOAD list: its song's). The loops' replay counts its
      * passes (pass: a wrap to row 0 makes the next); id: each replay its own; n: the rows it has played (its first 1:
@@ -380,6 +383,9 @@ PTFM.player = (function () {
         ch.retrig++;
         ch.vibAdd = ch.tremAdd = ch.arpAdd = 0;
         ch.fx = 0;
+        if (ch.nnaRow) { ch.nna = ch.nnaRow; ch.nnaRow = null; }   /* (NEW NOTE on the row before, its note never started: the
+                                                         * current note's) */
+        nnRow(ch, c);
         if (!ch.cmds.some(x => x.c === 0x0E && x.v >> 4 === 0xD && (x.v & 15) > 0)) trigger(ch, r, t);
         for (const x of ch.cmds) rowCmd(ch, x, r, t);
         out(ch, r, t);
@@ -397,7 +403,8 @@ PTFM.player = (function () {
         if (!c) return;
         const ins = c.inst, before = ch.inst;
         if (ins != null) {
-            if (ins !== ch.inst) A().iclear(r.base + ch.k, t, ins);   /* a new instrument drops the track's parameters */
+            if (ins !== ch.inst) { A().iclear(r.base + ch.k, t, ins); ch.insNew = true; }   /* a new instrument drops the
+                                                         * track's parameters (NEW NOTE: a FUSION layer's FAD unknown) */
             ch.inst = ins;
             const i = M.inst(ins);
             ch.vol = i && M.instType(ins) === "SAMPLER" ? Math.min(64, i.p.volume) : 64;
@@ -435,6 +442,41 @@ PTFM.player = (function () {
             legato(ch, r, t);
         }
     }
+    /* NEW NOTE (specs/files/commands.md#new-note), as the firmware's: CUT, CON, OFF and FAD (\xx) on a row set what the
+     * track's current note does when its next note comes (on a row with a note: that note's, taken when it starts); a
+     * command's last of them in a cell counts. {a: 1 CUT, 2 CON, 3 OFF, 4 FAD, f: FAD's ticks} */
+    const nnaOf = cmds => { let o = null; for (const x of cmds) if (x.c >= 0xD4 && x.c <= 0xD7) o = { a: x.c - 0xD3, f: x.v || 1 }; return o; };
+    function nnRow(ch, c) {
+        const o = c && nnaOf(c.cmds);
+        if (!o) return;
+        if (c.note != null && c.note !== M.OFF) ch.nnaRow = o; else ch.nna = o;
+    }
+    /* the track's next note starts (not a TB-303's: its own rule): its current note (held, or let go and followed) does
+     * what its NEW NOTE says, the track's command, else a FUSION layer's own, else CUT: cut (fading out over a block),
+     * held on (CON), let go (OFF) or faded out over its ticks (FAD; a layer's when another instrument was named since:
+     * let go, as the firmware cannot read it). One sent on sounds in the background: ===, Kxx and ECx reach it */
+    function newNote(ch, r, t) {
+        const id = ch.vid || ch.fol, held = !!ch.vid, subs = id ? subsOf(ch) : null;
+        if (!id) return;
+        const tick = tickLen(r);                        /* (the replay's tick now: the deck's rate, SWING) */
+        const one = (s, own) => {
+            let x = /tb$/.test(s) ? { a: 1 } : ch.nna || own || { a: 1 };   /* (a TB-303's note: none, cut) */
+            if (x.a === 4 && !ch.nna && ch.insNew) x = { a: 3 };
+            if (x.a === 1) { A().cut(s, t); return; }
+            if (x.a === 3 && held) A().noteOff(s, t);
+            if (x.a === 4) { A().ctl(s, t, ch.sent.bend, 0, undefined, x.f * tick); A().cut(s, t + x.f * tick); }
+            ch.bg.push(s);
+        };
+        if (subs) for (const s of subs) { one(s, fusionNna[s]); delete fusionNna[s]; }
+        else one(id, null);
+        if (ch.bg.length > 32) ch.bg = ch.bg.slice(-32);   /* (the oldest long gone: 16 voices at most) */
+        const f = fusionRuns[id];                       /* (a layer's ECx still to come cuts it in the background, as
+                                                         * the firmware's count of its ticks does) */
+        if (f) for (const x of f.cells) if (x.on && !x.gone && x.cut != null && x.cut >= f.n) A().cut(x.sub, f.t + (x.cut - f.n) * fusionTick());
+        if (fusionIds[id]) { delete fusionIds[id]; fusionEnd(id, t); }   /* (its ticks stop: a new note) */
+        ch.vid = null;
+        ch.live = null;
+    }
     /* a legato note (LEG): the held voice goes on at ch.note under a new id (no FILTER envelope hit: nothing starts) */
     function legato(ch, r, t) {
         if (ch.stand & 1) return;                       /* (a take's note heard at its key: not again here) */
@@ -449,12 +491,16 @@ PTFM.player = (function () {
     function start(ch, r, t) {
         const ref = ch.inst;
         if (ref == null || (ch.stand & 1)) return;      /* (a take's note heard at its key: not started again here) */
+        const isTb = M.inst(ref) && M.instType(ref) === "TB303";
+        if (!isTb) newNote(ch, r, t);                   /* (NEW NOTE: the note before cut, or as its command says) */
+        else { for (const s of ch.bg) A().noteOff(s, t); ch.bg = []; }   /* (a TB-303's note lets the track's background
+                                                         * notes go, as the firmware's) */
         unfollow(ch);                                   /* (the note let go before follows no more: this one is the latest,
                                                          * even with its instrument's record gone) */
-        if (!M.inst(ref)) {                             /* (no record: the track's held note let go all the same) */
-            if (ch.vid) { noteOff(ch.vid, t); ch.vid = null; ch.live = null; }
-            return;
-        }
+        ch.nna = isTb ? null : ch.nnaRow;               /* (this row's NEW NOTE, for this note; none on a TB-303) */
+        ch.nnaRow = null;
+        ch.insNew = false;
+        if (!M.inst(ref)) return;                       /* (no record: a silent note, the one before as NEW NOTE says) */
         const track = r.base + ch.k, vol = Math.round(ampl(ch, r) * 127);
         const acc = has(ch, 0xC0) || has(ch, 0xC2), sld = has(ch, 0xC1) || has(ch, 0xC2);
         A().fire(track, t, r.idp);                      /* (FILTER's envelope: the track's note, heard or not) */
@@ -466,7 +512,6 @@ PTFM.player = (function () {
             ch.slide = sld;
             if (!sld) A().noteOff(id, t + r.rowDur * .5);
         } else {
-            if (ch.vid) noteOff(ch.vid, t);
             ch.vid = r.idp + track + "." + (idn++);
             ch.vref = ref;                              /* (its instrument: LEG's rule) */
             ch.slide = false;
@@ -478,6 +523,7 @@ PTFM.player = (function () {
         A().trackBend(track, t, 0);                     /* (the track's own bend from its note: DJ's KEY and stops) */
     }
     function keyOff(ch, t) {
+        for (const s of ch.bg) A().noteOff(s, t);       /* (NEW NOTE's background notes let go too) */
         if (ch.vid) { follow(ch, ch.vid); noteOff(ch.vid, t); }   /* (let go, it follows the track on) */
         ch.vid = null;
         ch.live = null;
@@ -640,6 +686,8 @@ PTFM.player = (function () {
      * (a ghost at once), its ticks stopped */
     function cut(ch, t) {
         ch.vol = 0;
+        for (const s of ch.bg) A().cut(s, t);           /* (NEW NOTE's background notes cut too) */
+        ch.bg = [];
         const id = ch.vid || ch.fol, subs = id && subsOf(ch);
         if (subs) for (const s of subs) A().cut(s, t);
         else if (id) A().cut(id, t);
@@ -1728,6 +1776,7 @@ PTFM.player = (function () {
         ch.cell = c;
         ch.cmds = c.cmds.filter(x => x.c !== 0x14 && !(x.c === 0x0E && x.v >> 4 === 0xD));   /* (its row's start, its delay past) */
         ch.stand = 0;
+        nnRow(ch, c);                                   /* (its NEW NOTE, as the firmware's take reads it) */
         trigger(ch, R, t);
         out(ch, R, t);
         ch.cell = cell;

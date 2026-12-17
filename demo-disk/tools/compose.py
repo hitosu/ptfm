@@ -24,7 +24,7 @@ SEMI = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 OFF = -1
 TRACKER = {*range(0x12), 0x14, 0x19, 0x1B, 0x1D, 0x1E, 0x21, 0x22}
 VOLCOL = {"-": 0x24, "+": 0x25, "D": 0x26, "U": 0x27, "S": 0x28, "V": 0x29, "P": 0x2A, "<": 0x2B, ">": 0x2C, "M": 0x2D}
-OWN = {"ACC": 0xC0, "SLD": 0xC1, "A+S": 0xC2, "LEG": 0xD3}
+OWN = {"ACC": 0xC0, "SLD": 0xC1, "A+S": 0xC2, "LEG": 0xD3, "CUT": 0xD4, "CON": 0xD5, "OFF": 0xD6}
 GROUPS = {"*": range(0x40, 0x80), "=": range(0x80, 0x85), "#": range(0x90, 0xB0), "!": range(0xC3, 0xD3)}
 QUALITIES = {"": (0, 4, 7), "m": (0, 3, 7), "5": (0, 7, 12), "7": (0, 4, 7, 10), "m7": (0, 3, 7, 10),
              "maj7": (0, 4, 7, 11), "6": (0, 4, 7, 9), "m6": (0, 3, 7, 9), "9": (0, 4, 7, 10, 14),
@@ -96,6 +96,8 @@ def parse_cmd(tok):
     """a command as written -> (code, value); SystemExit if it is not one"""
     if tok in OWN:
         return OWN[tok], 0
+    if len(tok) == 3 and tok[0] == "\\":            # NEW NOTE: FADE, its ticks
+        return 0xD7, int(tok[1:], 16)
     if len(tok) == 3 and tok[0] == "~" and tok[1] in VOLCOL:
         return VOLCOL[tok[1]], int(tok[2], 16)
     if len(tok) == 6 and tok[0] in GROUPS and tok[3] == ":":

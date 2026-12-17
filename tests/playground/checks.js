@@ -312,11 +312,16 @@ module.exports = async t => {
     const iAS = C.ENTRIES.findIndex(e => e.code === 0xC2), iLEG = iAS + 1;
     ok(C.ENTRIES[iLEG].code === 0xD3 && C.ENTRIES[iLEG].name === "LEGATO" && C.text({ c: 0xD3, v: 0 }) === "LEG" &&
        C.words({ c: 0xD3, v: 0 }) === "LEGATO" && !C.global({ c: 0xD3, v: 0 }), "K2's list: LEG (LEGATO) after A+S, a track's command");
-    ok(C.ENTRIES.slice(iLEG + 1, iLEG + 17).every((e, k) => e.code === 0xC3 + k && e.key === "!") &&
-       C.ENTRIES[iLEG + 1].name === "LOOP 1/4" && C.ENTRIES[iLEG + 16].name === "VINYL STOP",
-       "K2's list: after LEG the 16 punch-ins, LOOP 1/4 ... VINYL STOP");
+    const iPIN = iLEG + 5;   // (NEW NOTE's four between)
+    ok(C.ENTRIES.slice(iLEG + 1, iPIN).every((e, k) => e.code === 0xD4 + k) &&
+       [0xD4, 0xD5, 0xD6].map(c => C.text({ c, v: 0 })).join() === "CUT,CON,OFF" && C.text({ c: 0xD7, v: 8 }) === "\\08" &&
+       C.words({ c: 0xD7, v: 8 }) === "NEW NOTE: FADE 8 TICKS" && !C.global({ c: 0xD6, v: 0 }),
+       "K2's list: after LEG NEW NOTE's four, CUT CON OFF \\xx, a track's commands");
+    ok(C.ENTRIES.slice(iPIN, iPIN + 16).every((e, k) => e.code === 0xC3 + k && e.key === "!") &&
+       C.ENTRIES[iPIN].name === "LOOP 1/4" && C.ENTRIES[iPIN + 15].name === "VINYL STOP",
+       "K2's list: after them the 16 punch-ins, LOOP 1/4 ... VINYL STOP");
     await t.turn("K1", 1);
-    for (let i = 0; i < 80 && C.entry(M.pattern(U.pattern).cells[32].cmds[1]) !== iLEG + 1; i++) await t.turn("K2", 1);
+    for (let i = 0; i < 80 && C.entry(M.pattern(U.pattern).cells[32].cmds[1]) !== iPIN; i++) await t.turn("K2", 1);
     let pin = M.pattern(U.pattern).cells[32].cmds[1];
     ok(pin && pin.c === 0xC3 && pin.v === 1 && C.text(pin) === "!01", "a punch-in picked with K2: !01, never 00");
     await t.turn("K4", -1);
@@ -331,7 +336,7 @@ module.exports = async t => {
     /* the keys' order, by kind: the gates under LOOP 1/16 and 1/32, the tape moves last (specs/ui/screens/fx.md) */
     ok(["LOOP 1/4", "LOOP 1/8", "LOOP 1/16", "LOOP 1/32", "STUTTER 1/16T", "BIT CRUSH", "GATE 1/16", "GATE 1/32",
         "LOW-PASS SWEEP", "HIGH-PASS SWEEP", "ECHO THROW", "REVERB SWELL", "REVERSE", "HALF SPEED", "TAPE STOP", "VINYL STOP"]
-           .every((n, k) => C.ENTRIES[iLEG + 1 + k].name === n),
+           .every((n, k) => C.ENTRIES[iPIN + k].name === n),
        "the punch-ins by key: loops; stutter, crush, the gates; sweeps, echo, swell; reverse, half speed, the two stops");
     /* the numbers are fixed (specs/files/commands.md, The numbers are fixed): the base of 2026-10-10. A change
      * here means a song's meaning changed: add new numbers instead */

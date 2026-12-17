@@ -53,7 +53,7 @@ TYPES = {"dx7": ("DX7", 32), "juno106": ("JUNO", 128), "tb303": ("TB303", 128), 
          "fusion": ("FUSION", 64), "chip": ("CHIP", 128)}
 VOL_COLUMN = {"-": 0x24, "+": 0x25, "D": 0x26, "U": 0x27, "S": 0x28, "V": 0x29, "P": 0x2A, "<": 0x2B, ">": 0x2C,
               "M": 0x2D}
-OWN = {"ACC": 0xC0, "SLD": 0xC1, "A+S": 0xC2, "LEG": 0xD3}
+OWN = {"ACC": 0xC0, "SLD": 0xC1, "A+S": 0xC2, "LEG": 0xD3, "CUT": 0xD4, "CON": 0xD5, "OFF": 0xD6}
 GROUPS = {"*": (0x40, 0x7F), "=": (0x80, 0x84), "#": (0x90, 0xAF), "!": (0xC3, 0xD2)}
 MIX_DEFAULT = {"level": 127, "pan": 128, "duck": 0, "chorus": 0, "delay": 0, "reverb": 0}
 
@@ -137,6 +137,8 @@ def command(tok):
     """a command as the disk writes it -> (code, value)"""
     if tok in OWN:
         return OWN[tok], 0
+    if tok[0] == "\\" and len(tok) == 3:          # NEW NOTE: FADE, its ticks
+        return 0xD7, int(tok[1:], 16)
     if tok[0] in GROUPS:
         code, value = int(tok[1:3], 16), int(tok[4:6], 16)
         lo, hi = GROUPS[tok[0]]

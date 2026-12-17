@@ -189,7 +189,8 @@ typedef struct {
     uint8_t gh;                          /* GH_*: without an engine, why */
     uint8_t key;                         /* a Juno-106's key, its filter's (its note; a legato's, juno_key) */
     uint8_t acc;                         /* a TB-303's accent at its start; the others': a song's FUSION layer's place
-                                          * in its row + 1 (its cell, read again at its return), 0 none */
+                                          * in its row + 1 (bits 0-3: its cell, read again at its return; 0 none), its
+                                          * cell's NEW NOTE (bits 4-6, NN_*), PL_ACC_FADE (bit 7) */
     pl_inst_t inst;
     int16_t peak;                        /* its last block's peak, 16-bit scale */
     int16_t arp64;                       /* a song's FUSION layer's 0xy: its arpeggio's step now (1/64 semitones) */
@@ -279,15 +280,25 @@ typedef struct {                         /* a track */
     uint8_t live;                        /* one of its voices sounds */
     int8_t voice;                        /* its 303's voice, -1 none */
     uint8_t slide, row_slide, row_acc;   /* its 303's last note slides into the next; this row's SLD, ACC */
+    uint8_t nna;                         /* NEW NOTE (NN_*): bits 0-2 its current note's (0: none written: a FUSION
+                                          * layer's own, else CUT), 4-6 this row's for its note still to start; bit 3
+                                          * (PL_NN_INS): another instrument named since its current note */
     int32_t gate;                        /* frames its 303's gate stays open (< 0: until the next note) */
     uint8_t mix[RM_N];                   /* its mixer, as the song's commands changed it */
     uint8_t np, pc[PL_NPAR], pv[PL_NPAR];   /* its parameter commands (code, value): another instrument drops them */
+    uint8_t fad;                         /* NN_FAD's ticks, its current note's (1-255) */
     int32_t bend, vol, pan;              /* the replay's this tick: 1/64 semitones, 0-64, 0-255 */
     int32_t level;                       /* LEVEL x DUCK, Q12, this block */
     int32_t peak;                        /* its voices' loudest this block (DUCK's source) */
     uint8_t npend, fus_note;             /* FUSION layers waiting for their EDx, and the note they are of */
     uint8_t pend[PL_NLAYER][2];          /* (layer, ticks left) */
+    uint8_t fadr;                        /* ... this row's, for its note still to start */
 } pl_chan_t;
+typedef char pl_ch_fits[sizeof(pl_chan_t) == 80u ? 1 : -1];   /* (NEW NOTE's bytes in the alignment's: it grows not) */
+/* NEW NOTE (specs/files/commands.md#new-note): what a track's current note does when its next note starts */
+enum { NN_CUT = 1, NN_CON, NN_OFF, NN_FAD };   /* (the commands 0xD4-0xD7: code - 0xD3) */
+#define PL_ACC_FADE 0x80u                /* (a voice's acc: fading out, NN_FAD, its ticks left in lcut) */
+#define PL_NN_INS 8u                     /* (a track's nna: its instrument changed since its note) */
 
 /* ---- state ---- */
 static pl_voice_t pl_v[PL_NV] PLAT_POOL;
@@ -1753,7 +1764,7 @@ static uint8_t pl_al_c, pl_al_born;      /* (pl_alloc for pl_voice_on: the engin
 static PLAT_COLD pl_voice_t *pl_take(pl_voice_t *v, uint32_t most)
 {
     uint32_t c;
-    int keep = v->held && !v->cut && v->engine != EN_TB;
+    int keep = v->held && !v->cut && v->engine != EN_TB && !(v->acc & PL_ACC_FADE);   /* (a fading one goes) */
     if (PL_RARE(v->gh == GH_BACK)) {     /* (a return under way: its engine silent, the ghost staying a ghost) */
 #ifdef PTFM_DEBUG
         pl_gf.gave[pl_gf_mk == GM_TAKEN ? GG_NOTE : GG_COUNT]++;   /* (the figures; a new note plays in its engine:
@@ -2729,7 +2740,7 @@ static PLAT_COLD pl_voice_t *pl_layer_on(uint32_t use, uint32_t who, pl_inst_t f
                                uint32_t at)
 {
     uint8_t pc[4], pv[4];
-    uint32_t k, np = 0, e;
+    uint32_t k, np = 0, e, nn = 0;
     int32_t cut = -1;
     pl_voice_t *v;
     pl_inst_t in;
@@ -2746,6 +2757,8 @@ static PLAT_COLD pl_voice_t *pl_layer_on(uint32_t use, uint32_t who, pl_inst_t f
             pv[np++] = c->cmd[k][1];
         } else if (c->cmd[k][0] == 0x0Eu && (c->cmd[k][1] >> 4) == 0xCu) {
             cut = (int32_t)(c->cmd[k][1] & 15u);
+        } else if (c->cmd[k][0] >= 0xD4u && c->cmd[k][0] <= 0xD7u) {
+            nn = c->cmd[k][0] - 0xD3u;   /* (NEW NOTE: this layer's) */
         }
     if (use == PV_SONG && cut >= 0 && (uint32_t)cut <= at)
         return 0;
@@ -2759,17 +2772,33 @@ static PLAT_COLD pl_voice_t *pl_layer_on(uint32_t use, uint32_t who, pl_inst_t f
         return 0;
     if (use == PV_SONG && cut >= 0)
         v->lcut = (uint8_t)((uint32_t)cut - at);
-    if (use == PV_SONG && e != EN_TB)    /* (a song's layer: its place in its row, its cell read again at its return) */
-        v->acc = (uint8_t)(c - pl_fcells + 1);
+    if (use == PV_SONG && e != EN_TB)    /* (a song's layer: its place in its row, its cell read again at its return;
+                                          * its NEW NOTE) */
+        v->acc = (uint8_t)((c - pl_fcells + 1) | nn << 4);
     return v;
 }
 
-static void pl_layer_cuts(void)          /* a tick on for the layers' ECx */
+static __attribute__((noinline)) PLAT_COLD void pl_v_fade(pl_voice_t *v)   /* NN_FAD: a tick's share down */
+{
+    v->gain = v->gain * (int32_t)(v->lcut - 1u) / (int32_t)v->lcut;   /* (Q12 levels: no overflow) */
+    if (v->engine == EN_JUNO && v->place != PL_NO_ENG)
+        juno_level(&PL_E(v)->u.ju, v->gain);
+}
+
+/* a tick on for the layers' ECx and NEW NOTE's fades (FAD: its level down by a tick's share of what is left, so it
+ * reaches 0 at its last tick, then cut) */
+static void pl_layer_cuts(void)
 {
     uint32_t i;
-    for (i = 0; i < PL_NV; i++)          /* (the current replay's: each counts its own ticks) */
-        if (pl_v[i].lcut && (pl_v[i].use != PV_SONG || (pl_v[i].who >> 4 & 1u) == pl_cur->k) && !--pl_v[i].lcut)
-            pl_v_cut_soon(&pl_v[i]);
+    for (i = 0; i < PL_NV; i++) {        /* (the current replay's: each counts its own ticks) */
+        pl_voice_t *v = &pl_v[i];
+        if (!v->lcut || (v->use == PV_SONG && (v->who >> 4 & 1u) != pl_cur->k))
+            continue;
+        if (PL_RARE(v->acc & PL_ACC_FADE))
+            pl_v_fade(v);
+        if (!--v->lcut)
+            pl_v_cut_soon(v);
+    }
 }
 
 /* ---- the keys ---- */
@@ -3784,6 +3813,68 @@ static void pl_track_release(uint32_t t)
     }
 }
 
+/* a FUSION layer's NN_FAD ticks, its cell's (its track's FUSION note's row read again; its track on another instrument
+ * by now: 0, unknown) */
+static PLAT_COLD uint32_t pl_layer_fad(const pl_chan_t *ch, const pl_voice_t *v)
+{
+    uint32_t n, k, p = v->acc & 15u;
+    const rec_cell_t *c;
+    if ((ch->nna & PL_NN_INS) || !ch->has_ins || pl_engine(ch->ins) != EN_FUS ||
+        p > (n = pl_fusion_row(ch->ins, ch->fus_note, pl_fcells)))
+        return 0;
+    c = &pl_fcells[p - 1u];
+    for (k = 0; k < c->n; k++)
+        if (c->cmd[k][0] == 0xD7u)
+            return c->cmd[k][1] ? c->cmd[k][1] : 1u;
+    return 0;
+}
+
+/* track t's next note starts: its current note does what NEW NOTE says (its track's command, else a FUSION layer's own,
+ * else NN_CUT): cut (fades out over a block, gone), goes on held (CON), let go (OFF) or fades out over its ticks (FAD,
+ * held; one without an engine: cut). The track's notes in the background are left as they are. A ghost of the track
+ * let go with the gen its next note takes goes, as pl_track_release's; a note kept with that gen (256 notes on) moves to
+ * an older one, so the new note never takes it */
+static __attribute__((noinline)) void pl_track_nna(uint32_t t)
+{
+    pl_chan_t *ch = &pl_ch[t];
+    uint32_t i, gen = (uint8_t)(ch->gen + 1u), a, f;
+    for (i = 0; i < PL_NV; i++) {
+        pl_voice_t *v = &pl_v[i];
+        if (v->use != PV_SONG || v->who != t + pl_tbase)
+            continue;
+        if (v->gen != ch->gen) {
+            if (PL_RARE(v->gen == gen)) {  /* (a note of 256 notes ago still there: a ghost let go goes; one kept
+                                          * (CON, a long release) takes an older count, never the new note's) */
+                if ((v->gh & 1u) && !v->held)
+                    pl_v_free(v);
+                else
+                    v->gen = (uint8_t)(gen - 2u);
+            }
+            continue;
+        }
+        a = v->engine == EN_TB ? 0u : ch->nna & 7u ? ch->nna & 7u : v->acc >> 4 & 7u;   /* (a TB-303's: none, cut) */
+#ifdef PL_TEST_NNA
+        if (!a)
+            PL_TEST_NNA(t, v);           /* (the host tests: a note the default cuts) */
+#endif
+        if (a == NN_CON)
+            continue;
+        f = a == NN_FAD ? (ch->nna & 7u ? ch->fad : pl_layer_fad(ch, v)) : 0u;
+        if (a == NN_OFF || (a == NN_FAD && !f)) {   /* (a layer's FAD unknown, its track on another instrument: let go) */
+            if (v->held)
+                pl_v_off(v);
+        } else if (a == NN_FAD && v->place != PL_NO_ENG) {
+            v->lcut = (uint8_t)f;        /* (pl_layer_cuts: its ticks) */
+            v->acc |= PL_ACC_FADE;
+        } else {
+            pl_v_cut_soon(v);
+        }
+    }
+#ifdef PL_TEST_NNA
+    PL_TEST_NNA(t, (const pl_voice_t *)0);   /* (the host tests: the new note's start) */
+#endif
+}
+
 static PLAT_COLD void pl_track_follow(uint32_t t)  /* the voices of track t's latest note follow it */
 {
     pl_chan_t *ch = &pl_ch[t];
@@ -3871,10 +3962,13 @@ static inline __attribute__((always_inline)) void pl_trigger(uint32_t t, const s
 #endif
     if (e == EN_TB) {
         pl_tb_note(t, note);
+        ch->nna = 0;                     /* (NEW NOTE: none on a TB-303; this row's dropped) */
         return;
     }
-    pl_track_release(t);
-    ch->gen++;                           /* (the released ones stay as they are) */
+    pl_track_nna(t);
+    ch->gen++;                           /* (the others stay as they are) */
+    ch->fad = ch->fadr;                  /* (NEW NOTE: this row's, for this note) */
+    ch->nna >>= 4;
     if (e == EN_FUS) {                   /* its layers: each a voice (EDx: later) */
         rec_cell_t *cells = pl_fcells;
         uint32_t n = pl_fusion_row(ch->ins, note, cells), k, j;
@@ -4002,8 +4096,8 @@ static PLAT_COLD int pl_gh_pars(pl_voice_t *g)
             return g->held;
         }
         n = pl_fusion_row(ch->ins, ch->fus_note, pl_fcells);
-        c = &pl_fcells[g->acc - 1u];
-        i = g->acc <= n && (c->has & (RC_NOTE | RC_INS)) == (RC_NOTE | RC_INS) && c->note == g->note &&
+        c = &pl_fcells[(g->acc & 15u) - 1u];
+        i = (g->acc & 15u) <= n && (c->has & (RC_NOTE | RC_INS)) == (RC_NOTE | RC_INS) && c->note == g->note &&
             c->cart == g->inst.cart && c->slot == g->inst.slot;
         PL_GF(if (!i) pl_gf_go = GO_FUS_CELL);
         return (int)i;
@@ -4027,6 +4121,20 @@ static PLAT_COLD int pl_gh_pars(pl_voice_t *g)
     return 1;
 }
 
+/* NEW NOTE's command on a row: for the row's note, else the track's current one */
+static __attribute__((noinline)) PLAT_COLD void pl_nn_cmd(pl_chan_t *ch, uint32_t code, uint32_t v)
+{
+    v = v ? v : 1u;
+    code -= 0xD3u;
+    if (ch->row_note) {
+        ch->nna = (uint8_t)((ch->nna & 15u) | code << 4);
+        ch->fadr = (uint8_t)v;
+    } else {
+        ch->nna = (uint8_t)((ch->nna & PL_NN_INS) | code);
+        ch->fad = (uint8_t)v;
+    }
+}
+
 /* the row the replay started: each track's instrument (another one drops its parameters), its parameters,
  * mixer, the FX, its 303's ACC / SLD, the punch-ins (as their keys held that many rows; one at a time, from
  * any track; not while chasing: they are events) */
@@ -4038,9 +4146,16 @@ static void pl_row_start(void)
         const rec_cell_t *c = &pl_cells[t];
         ch->row_note = (uint8_t)((c->has & RC_NOTE) && c->note != REC_NOTE_OFF ? c->note : 0u);
         ch->row_acc = ch->row_slide = 0;
+        if (PL_RARE(ch->nna >> 4)) {     /* (NEW NOTE on the row before, its note never started, a slide to it: the
+                                          * current note's) */
+            ch->nna = (uint8_t)(ch->nna >> 4 | (ch->nna & PL_NN_INS));
+            ch->fad = ch->fadr;
+        }
         if (c->has & RC_INS) {
-            if (!ch->has_ins || c->cart != ch->ins.cart || c->slot != ch->ins.slot)
+            if (!ch->has_ins || c->cart != ch->ins.cart || c->slot != ch->ins.slot) {
                 ch->np = 0;
+                ch->nna |= PL_NN_INS;
+            }
             ch->ins.cart = c->cart;
             ch->ins.slot = c->slot;
             ch->has_ins = 1;
@@ -4069,6 +4184,8 @@ static void pl_row_start(void)
                                                                                 * is heard) */
                 fx_punch((int)(code - 0xC3u), 1);
                 pl_pu_rows = v ? v : 1u;
+            } else if (code >= 0xD4u && code <= 0xD7u) {
+                pl_nn_cmd(ch, code, v);
             }
         }
     }
@@ -5077,6 +5194,7 @@ static void pl_tracks_reset(void)        /* the tracks as at a song's start (no 
         ch->note = ch->row_note = 0;
         ch->voice = -1;
         ch->slide = ch->row_slide = ch->row_acc = 0;
+        ch->nna = ch->fad = ch->fadr = 0;
         ch->gate = -1;
         ch->np = ch->npend = 0;
         ch->bend = 0;
@@ -5220,10 +5338,11 @@ static PLAT_COLD void pl_after_tick(int row)
             ch->slide = 0;
             ch->gate = -1;
         }
-        if (c.cut) {                     /* NOTE CUT: its notes fade out over a block and go */
+        if (c.cut) {                     /* NOTE CUT: its notes fade out over a block and go (those in the background,
+                                          * NEW NOTE's, too) */
             uint32_t i;
             for (i = 0; i < PL_NV; i++)
-                if (pl_v[i].use == PV_SONG && pl_v[i].who == t + pl_tbase && pl_v[i].gen == ch->gen)
+                if (pl_v[i].use == PV_SONG && pl_v[i].who == t + pl_tbase)
                     pl_v_cut_soon(&pl_v[i]);
             ch->npend = 0;
         }
@@ -5273,8 +5392,10 @@ static __attribute__((noinline)) PLAT_COLD void pl_take_cell(uint32_t t, uint32_
     memset(&n, 0, sizeof n);
     pl_cell_note((int)t, &c, &n);
     if (c.has & RC_INS) {                /* (its instrument, as a row's start takes it) */
-        if (!ch->has_ins || c.cart != ch->ins.cart || c.slot != ch->ins.slot)
+        if (!ch->has_ins || c.cart != ch->ins.cart || c.slot != ch->ins.slot) {
             ch->np = 0;
+            ch->nna |= PL_NN_INS;
+        }
         ch->ins.cart = c.cart;
         ch->ins.slot = c.slot;
         ch->has_ins = 1;
@@ -5284,11 +5405,13 @@ static __attribute__((noinline)) PLAT_COLD void pl_take_cell(uint32_t t, uint32_
     rs = ch->row_slide;
     ch->row_note = c.note;
     ch->row_acc = ch->row_slide = 0;
-    for (k = 0; k < c.n; k++) {          /* (its 303's ACC, SLD) */
+    for (k = 0; k < c.n; k++) {          /* (its 303's ACC, SLD; its NEW NOTE) */
         if (c.cmd[k][0] == 0xC0u || c.cmd[k][0] == 0xC2u)
             ch->row_acc = 1;
         if (c.cmd[k][0] == 0xC1u || c.cmd[k][0] == 0xC2u)
             ch->row_slide = 1;
+        if (c.cmd[k][0] >= 0xD4u && c.cmd[k][0] <= 0xD7u)
+            pl_nn_cmd(ch, c.cmd[k][0], c.cmd[k][1]);
     }
     replay_fm1_note(pl_rp, (int)t, &n);
     replay_fm1_chan(pl_rp, (int)t, &o);

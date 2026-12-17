@@ -1059,8 +1059,8 @@ static int kinds(int eng, int want, kind_t *out)
             uint8_t codes[64];
             int nc = ui_cmd_codes(e->code - CE_GROUP, eng, codes, 64), g = 4 + e->code - CE_GROUP;
             for (int j = 0; j < nc; j++) if (want == n++ && out) *out = (kind_t){codes[j], -1, (uint8_t)g};
-        } else if (want == n++ && out) {   /* (LEG in ACC / SLD / A+S's group) */
-            *out = (kind_t){e->code, e->sub, (uint8_t)(e->code < 0x24 ? 1 : e->code < 0x30 ? 2 : e->code < 0xC3 || e->code == 0xD3 ? 3 : 4)};
+        } else if (want == n++ && out) {   /* (LEG and NEW NOTE's in ACC / SLD / A+S's group) */
+            *out = (kind_t){e->code, e->sub, (uint8_t)(e->code < 0x24 ? 1 : e->code < 0x30 ? 2 : e->code < 0xC3 || e->code >= 0xD3 ? 3 : 4)};
         }
     }
     return n;

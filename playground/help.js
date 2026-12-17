@@ -158,6 +158,8 @@ PTFM.help = (function () {
             "PT/FM'S OWN",
             "ACC SLD:   ACCENT, SLIDE; A+S BOTH",
             "LEG:       LEGATO, NO NEW ATTACK",
+            "CUT CON:   NEW NOTE: CUT, KEEP ON",
+            "OFF \\XX:   LET GO; FADE OVER XX TICKS",
             "!XX:       PUNCH-IN, HELD XX ROWS",
         ], [
             "KNOB COMMANDS",

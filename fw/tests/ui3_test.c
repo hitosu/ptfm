@@ -1705,9 +1705,12 @@ static void test_loops_patterns(void)
     snprintf(msg, sizeof msg, "LOOPS: ... SEL on NEW: a pattern of the loops' length at the first free number (%s)", t);
     check(!ui_top() && ui_pattern_rows((uint8_t)fp) == 16 && ui_pattern_tracks((uint8_t)fp) == 3 && lp_toast(t), msg);
     check(ed_cell((uint8_t)fp, 4, 0, &c) && c.note == 60 && (c.has & RC_INS) && (c.cart << 8 | c.slot) == in0 &&
-          ed_cell((uint8_t)fp, 6, 0, &c) && c.note == REC_NOTE_OFF && ed_cell((uint8_t)fp, 0, 1, &c) && c.note == 64 && c.n == 1 &&
-          c.cmd[0][0] == 0x80 && c.cmd[0][1] == 0x40 && ed_cell((uint8_t)fp, 0, 2, &c) && c.note == 67,
-          "LOOPS: ... the repeats written out, each note naming its instrument, a lane a track, the loop's mix as = commands");
+          ed_cell((uint8_t)fp, 6, 0, &c) && c.note == REC_NOTE_OFF && ed_cell((uint8_t)fp, 0, 1, &c) && c.note == 64 && c.n == 2 &&
+          c.cmd[0][0] == 0x80 && c.cmd[0][1] == 0x40 && c.cmd[1][0] == 0xD6 && ed_cell((uint8_t)fp, 0, 2, &c) && c.note == 67 &&
+          c.n == 2 && c.cmd[0][0] == 0x80 && c.cmd[1][0] == 0xD6 && ed_cell((uint8_t)fp, 0, 0, &c) && c.n == 1 &&
+          c.cmd[0][0] == 0xD6,
+          "LOOPS: ... the repeats written out, each note naming its instrument and OFF (NEW NOTE), a lane a track, the loop's "
+          "mix as = commands");
     tap(B_SEL); menu_to("SAVE TO PATTERN"); tap(B_SEL);
     plist_to(fp, 1);
     tap(B_SEL);
@@ -1971,9 +1974,9 @@ static void test_loops_live(void)
     for (int r = 0; r <= 8; r += 4) l1 &= ed_cell(p0, r, 1, &c) && c.note == 64 && (c.cart << 8 | c.slot) == in1;
     check(l1 && lv_ends(p0, 9, 1) && !ed_cell(p0, 12, 1, &c) && !ed_cell(p0, 10, 1, &c),
           "RECORD LIVE: ... loop 01's repeats on track 1, left out from row 9 (its mute), its note ending there");
-    check(ed_cell(p0, 5, 2, &c) && c.note == k0 && !c.n && (c.cart << 8 | c.slot) == ui_cur.inst && c.vol == ui_set[S_KEYS_VOLUME] &&
+    check(ed_cell(p0, 5, 2, &c) && c.note == k0 && c.n == 1 && c.cmd[0][0] == 0xD6 && (c.cart << 8 | c.slot) == ui_cur.inst && c.vol == ui_set[S_KEYS_VOLUME] &&
           ed_cell(p0, 7, 2, &c) && c.note == REC_NOTE_OFF, "RECORD LIVE: ... the keys as they land on the stage (ROW: 5.33 on 5, its "
-          "note off on 7), in the current instrument");
+          "note off on 7), in the current instrument, with OFF (NEW NOTE)");
     check(ed_cell(p0, 16, 2, &c) && c.note == k4 && ed_cell(p0, 18, 2, &c) && c.note == REC_NOTE_OFF,
           "RECORD LIVE: ... 4 ROWS: 14.33 on row 16, its note off on 18");
     check(lv_cmd(p0, 11, 0, 0x80) == 0x50, "RECORD LIVE: ... loop 00's mix turned: =80 50 on its track at its row (11)");
@@ -1982,8 +1985,8 @@ static void test_loops_live(void)
     check(lv_cmd_row(p0, 3, 0xAE, 5) && lv_cmd_row(p0, 6, 0xC5, 6) && lv_cmd_row(p0, 13, 0xA7, 70) && lv_cmd_row(p0, 15, 0x0F, 0xA0), msg);
     int empty = 1;
     for (int r = 16; r < 32; r++) empty &= !ed_cell(p0, r, 1, &c);
-    check(ed_cell(p0, 16, 0, &c) && c.note == 60 && !c.n && empty, "RECORD LIVE: ... the loops' next pass (row 16): loop 01 still "
-          "muted, no commands");
+    check(ed_cell(p0, 16, 0, &c) && c.note == 60 && c.n == 1 && c.cmd[0][0] == 0xD6 && empty, "RECORD LIVE: ... the loops' next pass (row 16): loop 01 still "
+          "muted, no commands but OFF");
     check(ed_cell(p0, 21, 2, &c) && c.note == k0 && ed_cell(p0, 23, 2, &c) && c.note == REC_NOTE_OFF && ed_cell(p0, 32, 2, &c) && c.note == k4 &&
           ed_cell(p0, 34, 2, &c) && c.note == REC_NOTE_OFF, "RECORD LIVE: ... the stage's notes as they sound each cycle");
     int hush = 1;

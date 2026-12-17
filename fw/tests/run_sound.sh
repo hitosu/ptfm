@@ -6,6 +6,8 @@
 #  - each engine's reference sound at -20 dB, and through the player's mix at -26 dB;
 #  - every demo song's notes against the playground's replay (playground/player.js, with Node);
 #  - LEG (legato_test): legato onto a held DX7, JUNO-106, CHIP and sampler note; a plain note elsewhere;
+#  - NEW NOTE (nna_test): a new note cuts the track's note before; CUT, CON, OFF, FAD on its row or a later one;
+#    ===, ECx reaching a note held in the background;
 #  - the voice pool (voices_test): a note taken from its engine a ghost and back where its envelope would be, held or
 #    let go, the keys' first, the one made last first, 4 a block; a take's fade in its engine in its block; the 24
 #    ghosts' list full; a TB-303 never a ghost; every built-in instrument and the disk's as a ghost against the note
@@ -66,6 +68,7 @@ gcc $CF $SAN -o $OUT/ref_test fw/tests/sound/ref_test.c fw/core/play/player.c $C
 gcc $CF $SAN -o $OUT/render_san fw/tests/sound/render.c $CORE -lm
 gcc $CF $SAN -o $OUT/gliss_test fw/tests/sound/gliss_test.c $CORE -lm
 gcc $CF $SAN -o $OUT/legato_test fw/tests/sound/legato_test.c $CORE -lm
+gcc $CF $SAN -o $OUT/nna_test fw/tests/sound/nna_test.c $CORE -lm
 gcc $CF $SAN -o $OUT/transport_test fw/tests/sound/transport_test.c fw/core/play/player.c $CORE -lm
 gcc $CF $SAN -o $OUT/voices_test fw/tests/sound/voices_test.c $CORE -lm
 # (the same with the debug build's figures: the ghosts' counts kept by every case, some cases' own counts)
@@ -89,6 +92,8 @@ fi
 $OUT/ref_test
 $OUT/gliss_test
 $OUT/legato_test $DISK
+$OUT/nna_test $DISK > $OUT/nna.txt || { cat $OUT/nna.txt; exit 1; }
+tail -1 $OUT/nna.txt
 $OUT/transport_test $DISK
 $OUT/voices_test $DISK > $OUT/voices.txt || { cat $OUT/voices.txt; exit 1; }
 cat $OUT/voices.txt

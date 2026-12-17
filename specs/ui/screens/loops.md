@@ -625,7 +625,10 @@ CONTROL MODE` or `PLAY MODE`), and let go after it, as after a key, SEQ does not
   - the pattern recorder's preview and its single notes;
   - the keys on another screen a song goes on through (FX), on tracks with the KEYS column's mix, at full level.
 
-  A FUSION note is written as one note; its layers follow on playback.
+  A FUSION note is written as one note; its layers follow on playback. Every note is written with `OFF`: it rang on
+  into the next as it sounded, where a song track's next note would cut it
+  ([../../files/commands.md](../../files/commands.md#new-note)). `OFF` comes last, after the note's key off and
+  mixer commands: a cell that has four commands already is left without it.
 - **Only notes that have an engine are written;** the engines are the VOICES count (8, 12 or 16,
   [settings.md](settings.md#voices)). A note given none (started as a ghost) is not written; a note losing its
   engine, taken by another, past a smaller count or in a voice job the second core lost, gets a note off where it
@@ -696,7 +699,9 @@ CONTROL MODE` or `PLAY MODE`), and let go after it, as after a key, SEQ does not
   it goes to rest, the cut at the wrap, then turned SHIFT rows), so the pattern plays what LOOPS played, each note
   naming its instrument, lanes packed into the 16 tracks where they do not overlap (what does not fit left out and
   counted: `PATTERN 2A: 3 NOTES LEFT OUT`); each loop's mix as mixer commands (`=`) with its first note on a track, and
-  again where a shared track turns to another loop. The stage is not written. The loops go on as they were. A
+  again where a shared track turns to another loop; every note `OFF`, so it rings on into the next as a lane's does
+  where a song track's next note would cut it ([../../files/commands.md](../../files/commands.md#new-note)), after its
+  mixer commands (a cell of four commands already: none). The stage is not written. The loops go on as they were. A
   built-in pattern (brown in the list; the firmware has none yet) takes them as any: a SAVE keeps the change in the
   user area ([../saving.md](../saving.md#fws)). The EDITOR's own pattern is never listed.
 - **SEL → LOAD FROM PATTERN** opens the pattern list, titled `LOAD INTO LOOPS` (its PLAY previews each pattern at the
@@ -714,7 +719,8 @@ CONTROL MODE` or `PLAY MODE`), and let go after it, as after a key, SEQ does not
     glides (`SLD`, `3xx`), legatos (`LEG`) and its note delays and key offs kept.
   - **As much as fits:** 16 loops, 4 lanes each; the rest, and the commands a loop does not hold, left out and
     listed (`PATTERN 2A IN LOOPS: 3 LOOPS`; `PATTERN 2A IN LOOPS: 3 INSTRUMENTS LEFT OUT`, `... 12 COMMANDS LEFT
-    OUT`).
+    OUT`): NEW NOTE's commands among them, as a loop's lanes ring on
+    ([../../files/commands.md](../../files/commands.md#new-note)).
 
 ## Sets
 

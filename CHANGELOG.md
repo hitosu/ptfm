@@ -40,6 +40,18 @@ Each change is one entry, its kind first:
 - CHANGE: AUTOMATIONS' help page names ACTIONS and RECORD MODE.
 - CHANGE: The EDITOR page's AUTOMATIONS tab shows CONTROLS slots only: a file holding an ACTIONS slot is kept as it is,
   shown dim. A firmware before 1.3 shows an ACTIONS slot as `EMPTY` and keeps it.
+- CHANGE: A track's next note cuts the note before, release and all, as the classic trackers do (a 1.5 ms fade, no
+  click); before, it was let go and rang on. A song made before 1.3 plays with the cut: OFF on its notes brings back
+  the ringing.
+- FEATURE: NEW NOTE's commands, on a note's row or a later one, say what the track's next note does to it: `CUT` (the
+  default), `CON` (held on, sounding beside the new notes), `OFF` (let go into its release), `\xx` (faded out over
+  xx ticks). A note off (`===`), KEY OFF and NOTE CUT reach the notes so kept. A FUSION pattern's layers take them,
+  each for its own; a command in the song's cell sets them all. The note editor names them (`NEW NOTE: FADE 8
+  TICKS`); the help's EDITOR page lists them.
+- CHANGE: LOOPS' SAVE TO PATTERN and RECORD LIVE write OFF on every note (last, after its key off and mix commands:
+  a cell of four commands already goes without), so their songs sound as played; LOAD FROM
+  PATTERN leaves NEW NOTE's commands out. The keys and LOOPS' own lanes ring on as before.
+- CHANGE: The demo disk's songs carry OFF where a note's tail is heard into the next, so they sound as before.
 - CHANGE: The built-in instruments are kept packed in the firmware, for room. Every song sounds the same; a note's
   start costs a little more, so at the heaviest load (DJ with two busy songs) a few more late halves can come.
 

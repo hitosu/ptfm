@@ -385,6 +385,9 @@ static PLAT_COLD uint32_t build(int t, lp_enc_t *e, int end, int *prow, int *ptr
         }
         for (int j = x; j < q; j++)
             if (lv.log[j].k == (LG_MIX << 4 | t)) loops_cmd_add(&c, lv.log[j].a, lv.log[j].b);
+        if (n >= 0)                      /* (OFF: it rang on as it sounded, as the song plays it: commands.md#new-note;
+                                          * after its key off and mix, where a cell has room) */
+            loops_cmd_add(&c, 0xD6, 0);
         for (int j = x; j < q; j++) {
             lg_t *g = &lv.log[j];
             if (g->k < LG_CMD << 4 || g->c) continue;

@@ -101,6 +101,10 @@ add(O, 0xC0, null, "ACCENT", 0, () => "ACCENT");
 add(O, 0xC1, null, "SLIDE", 0, () => "SLIDE INTO THE NEXT NOTE");
 add(O, 0xC2, null, "ACCENT + SLIDE", 0, () => "ACCENT + SLIDE");
 add(O, 0xD3, null, "LEGATO", 0, () => "LEGATO: THE HELD NOTE MOVES HERE, NO NEW ATTACK");
+add(O, 0xD4, null, "NEW NOTE: CUT", 0, () => "NEW NOTE: CUT (THE TRACK'S NEXT NOTE CUTS THIS ONE)");
+add(O, 0xD5, null, "NEW NOTE: CONTINUE", 0, () => "NEW NOTE: CONTINUE (HELD ON UNDER THE NEXT NOTES)");
+add(O, 0xD6, null, "NEW NOTE: NOTE OFF", 0, () => "NEW NOTE: NOTE OFF (LET GO, RINGING ON)");
+add(O, 0xD7, null, "NEW NOTE: FADE", 2, v => "NEW NOTE: FADE OUT OVER " + (v || 1) + (v > 1 ? " TICKS" : " TICK"), { min: 1 });
 const PUNCHES = ["LOOP 1/4", "LOOP 1/8", "LOOP 1/16", "LOOP 1/32", "STUTTER 1/16T", "BIT CRUSH", "GATE 1/16", "GATE 1/32",
     "LOW-PASS SWEEP", "HIGH-PASS SWEEP", "ECHO THROW", "REVERB SWELL", "REVERSE", "HALF SPEED", "TAPE STOP", "VINYL STOP"];
 PUNCHES.forEach((n, k) => add(P, 0xC3 + k, null, n, 2, v => n + " " + v + (v === 1 ? " ROW" : " ROWS"), { min: 1 }));
@@ -145,6 +149,8 @@ function text(c) {
     if (code === 0xC1) return "SLD";
     if (code === 0xC2) return "A+S";
     if (code === 0xD3) return "LEG";
+    if (code >= 0xD4 && code <= 0xD6) return ["CUT", "CON", "OFF"][code - 0xD4];
+    if (code === 0xD7) return "\\" + H(v);
     if (code >= 0xC3 && code <= 0xD2) return "!" + H(v);
     return code.toString(36).toUpperCase() + H(v);
 }

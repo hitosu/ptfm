@@ -36,8 +36,9 @@ The note editor lists all four, a line each.
 **A command takes 3 characters:**
 - a tracker effect: its letter and value (`A04`);
 - an XM volume column's effect: `~`, FastTracker 2's sign, and its digit (`~-4` a volume slide down);
-- PT/FM's own: its name (`ACC`, `SLD`, `A+S`, `LEG`); a punch-in: `!` and the rows it stays on (`!08`)
-  ([../../files/commands.md](../../files/commands.md#punch-ins));
+- PT/FM's own: its name (`ACC`, `SLD`, `A+S`, `LEG`, `CUT`, `CON`, `OFF`); a punch-in: `!` and the rows it stays on
+  (`!08`) ([../../files/commands.md](../../files/commands.md#punch-ins)); NEW NOTE's fade: `\` and its ticks (`\08`)
+  ([../../files/commands.md](../../files/commands.md#new-note));
 - every other command: its group's sign and its value, so a sweep shows as its values climbing:
   - `*40` an instrument parameter, the sign in the instrument's engine colour;
   - `=70` the track's mixer;
@@ -154,7 +155,7 @@ They do not advance the cursor.
 | Knob | Does |
 |---|---|
 | K1 | picks the slot: the volume, or command 1-4, up to one past the last command (to add one) |
-| K2 | the slot's command: no command, the tracker effects (each E and X one an entry of its own), XM's volume-column ones, PT/FM's own (`ACC`, `SLD`, `A+S`, `LEG`, then the 16 punch-ins, each an entry of its own), then the instrument's parameters (`*`), the track's mixer (`=`) and the FX (`#`). A code another slot of the cell holds is skipped: each at most once. Back to no command removes it, and the later ones move up |
+| K2 | the slot's command: no command, the tracker effects (each E and X one an entry of its own), XM's volume-column ones, PT/FM's own (`ACC`, `SLD`, `A+S`, `LEG`, `CUT`, `CON`, `OFF`, `\xx`, then the 16 punch-ins, each an entry of its own), then the instrument's parameters (`*`), the track's mixer (`=`) and the FX (`#`). A code another slot of the cell holds is skipped: each at most once. Back to no command removes it, and the later ones move up |
 | K3, K4 | its value, a digit each: K3 the first, K4 the second; a one-digit command (E, X, `~`) takes K4. In the three groups K3 picks which parameter, mixer value or FX knob (for `*`, from the table of the track's instrument's engine) and K4 sets its value |
 
 - **On the volume,** K3 steps by 16 and K4 by 1. Past `7F` the cell has none: the instrument's
@@ -162,7 +163,8 @@ They do not advance the cursor.
 - No command has more than two values: a command is a code and one byte.
 - **A punch-in's value** is the rows it stays on, `01`-`FF`, K3 and K4 its two digits; it is never
   `00` (picked, it starts at `01`).
-  The punch-ins sit in K2's list after `LEG`, in the keys' order (`LOOP 1/4` ... `VINYL STOP`).
+  The punch-ins sit in K2's list after NEW NOTE's four, in the keys' order (`LOOP 1/4` ... `VINYL STOP`).
+- **NEW NOTE's fade** (`\xx`) is ticks, `01`-`FF`, K3 and K4 its two digits; picked, it starts at `01`.
 - **SEL held** makes K4 step by 16 on the volume and in the three groups.
 - **While a knob turns** the header shows its name and value, in the screen name's place
   ([Texts](#knob-readouts)).
@@ -174,7 +176,7 @@ pattern's knobs; SEL a tap, not a held combination (2026-10-09):
 
 - **The lines:** NOTE, INSTR (the instrument), VOLUME, CMD 1 to CMD 4: everything the cell holds. A
   command line has two parts, what it is (`TAPE STOP`, `CUTOFF`) and its value (`8 ROWS`, `60`); `ACC`,
-  `SLD`, `A+S` and `LEG` have no value. Below the last command, the first empty line reads `+ COMMAND`.
+  `SLD`, `A+S`, `LEG`, `CUT`, `CON` and `OFF` have no value. Below the last command, the first empty line reads `+ COMMAND`.
 - **SELECT** moves up / down the lines (down to `+ COMMAND`), **ALGORITHM** across a command line's
   two parts. The part at the cursor is drawn white, its line's name too.
 - **K1** changes the part at the cursor a step; **K2** in big steps: the note an octave, the
@@ -186,7 +188,7 @@ pattern's knobs; SEL a tap, not a held combination (2026-10-09):
   - **VOLUME:** `00`-`7F`; past `7F`, `AS THE INSTRUMENT`.
   - **What a command is:** K2's list ([K1-K4](#k1-k4-the-cells-volume-and-commands)) with its groups
     opened: each tracker effect, each parameter of the track's engine, each mixer value, each FX code.
-    The groups K2 jumps by: none, the tracker effects, XM's volume column, `ACC` / `SLD` / `A+S` / `LEG`, the
+    The groups K2 jumps by: none, the tracker effects, XM's volume column, `ACC` ... `LEG` and NEW NOTE's four, the
     punch-ins, `*`, `=`, `#`. A code another line holds is skipped. Picking a command starts its value
     as K2 does in the grid; back to `NO COMMAND` removes it, and the later ones move up. On
     `+ COMMAND` K1 adds one.
@@ -911,6 +913,10 @@ parts, what the command is and its value).
 | `SLD` | SLIDE | `SLIDE` |
 | `A+S` | ACCENT + SLIDE | `ACCENT + SLIDE` |
 | `LEG` | LEGATO | `LEGATO` |
+| `CUT` | NEW NOTE: CUT | `NEW NOTE: CUT` |
+| `CON` | NEW NOTE: CONTINUE | `NEW NOTE: CONTINUE` |
+| `OFF` | NEW NOTE: NOTE OFF | `NEW NOTE: NOTE OFF` |
+| `\xx` | NEW NOTE: FADE | `NEW NOTE: FADE 8 TICKS`: its ticks, a count, in decimal (`1 TICK`) |
 | `!xx` | LOOP 1/4 ... VINYL STOP (the order and names as the punch-ins' table) | `TAPE STOP 8 ROWS`: the punch-in and its rows, a count, in decimal |
 | `*xx` | PARAMETER | the parameter's name and value: `CUTOFF 60`, `OP2 LEVEL 50`, `LFO WAVE SINE`, `ARP TABLE 06 MAJOR`, `VIB DEPTH 40 CENTS` (the tables per engine: [../../files/commands.md](../../files/commands.md), CHIP's [there](../../files/commands.md#chip)); `PARAMETER 4A 10` for a code the engine does not have |
 | `=xx` | MIXER | `LEVEL 7F`, `CHORUS SEND 20`, `DELAY SEND 20`, `REVERB SEND 20`, `DUCK AMOUNT 40` |
@@ -927,7 +933,7 @@ its *Name* above where that fits; else, and for the groups:
 |---|---|
 | tracker effects | `SLIDE DN`, `TO NOTE` (`3xx`, `~Mx`), `NOTE+VOL`, `VIB+VOL`, `OFFSET`, `VOL SLIDE`, `FINE UP`, `FINE DN`, `VIB WAVE`, `TREM WAVE`, `FINE VOL+` (`EAx`, `~Ux`), `FINE VOL-` (`EBx`, `~Dx`), `NOTE DLY`, `ROW DELAY`, `GLOB VOL`, `GLOB SLD`, `RETRIG+V`, `FINE VIB`, `XFINE UP`, `XFINE DN`, `VOL DOWN`, `VOL UP`, `VIB SPEED`, `VIB DEPTH`, `PAN LEFT`, `PAN RIGHT` |
 | `Fxx` | `SONG BPM` (`F00`), `TICKS` (under `20`), `TEMPO` |
-| PT/FM's own | `ACC+SLIDE`; the punch-ins `STUTTER`, `HALF SPD`, `LP SWEEP`, `HP SWEEP`, `ECHO THRW`, `REV SWELL`, `VINYL STP` (the others whole) |
+| PT/FM's own | `ACC+SLIDE`; NEW NOTE's `NEW CUT`, `NEW CONT`, `NEW OFF`, `NEW FADE`; the punch-ins `STUTTER`, `HALF SPD`, `LP SWEEP`, `HP SWEEP`, `ECHO THRW`, `REV SWELL`, `VINYL STP` (the others whole) |
 | `*xx` | the parameter's name: `CUTOFF`, `OP2 LEVEL`; `OP1 CRS`, `OP1 DTUNE` (COARSE, DETUNE), `OSC SYNC`, `LFO SYNC`, `PITCH MOD`, `PWM SRC`, `ENV POL`, `LOOP STRT`; CHIP's `BUZ SHAPE`, `BUZ STEPS`, `NSE MODE`, `NSE RATE`, `SWP SHIFT`, `SWP PACE`, `PERIOD HI`, `PERIOD LO`, `PIT TABLE`, `DTY TABLE`, `NSE TABLE`, `PIT SPEED`, `DTY SPEED`, `NSE SPEED`; `PARAM 4A` for a code the engine does not have |
 | `=xx` | `LEVEL`, `CHO SEND`, `DLY SEND`, `REV SEND`, `DUCK` |
 | `#xx` | the effect and its knob: `FILT CUT`, `DLY FDBK`, `REV PRE`; the effects `FILT`, `DRV`, `LOFI`, `CHO`, `DLY`, `REV`, `LIM`, `METRO`, the rest whole; the knobs `DPTH`, `SMTH`, `PATT`, `FDBK`, `PING`, `PRE`, `CEIL`, `REL`, `SRC`, the rest whole; ON / OFF as `REV ON`, `METRO OFF` |
@@ -1117,6 +1123,8 @@ YXY:       PANBRELLO
 PT/FM'S OWN
 ACC SLD:   ACCENT, SLIDE; A+S BOTH
 LEG:       LEGATO, NO NEW ATTACK
+CUT CON:   NEW NOTE: CUT, KEEP ON
+OFF \XX:   LET GO; FADE OVER XX TICKS
 !XX:       PUNCH-IN, HELD XX ROWS
 ```
 

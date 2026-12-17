@@ -22,7 +22,7 @@ $CC $FLAGS '-DPTFM_VERSION="TEST 1"' -o "$OUT/seed_bridge" seed_bridge.c $STORE
 # the old form as FM-1s hold it: pack.py --old-form gives the demo disk as an older PT/FM kept it, samples inside their
 # samplers, so the conversion is tested on that form. Should the demo disk's sources change, this sum changes: check that
 # only what was meant to change did, then pin the new sum.
-OLD_SHA=354a8a5bac2af9b39da55c13277eb33cd1a47118dc23205148a0ab88e5b02dae
+OLD_SHA=8eb33f871e05dba109f77eb6ea90365512ed87f253126ee075ba3439bffcb3d2
 python3 -I ../../tools/pack.py --old-form --out "$OUT/demo-old.ptfmdsk"
 python3 -I ../../tools/pack.py --low-samples --out "$OUT/demo-conv.ptfmdsk"
 [ "$(sha256sum "$OUT/demo-old.ptfmdsk" | cut -d' ' -f1)" = "$OLD_SHA" ] ||

@@ -6,9 +6,12 @@
  * playground's replay.
  *
  *   render DISK --list                          the disk's songs
- *   render DISK SONG [--seconds S] [--wav OUT] [--events] [--voices N] [--solo T]
+ *   render DISK SONG [--seconds S] [--wav OUT] [--events] [--tails] [--voices N] [--solo T]
  *          SONG: its number (hex, as SONGS shows it); T: track T (1-16) alone, the others muted (a track's
- *          loudness in its song, for a mix by the tracks' jobs) */
+ *          loudness in its song, for a mix by the tracks' jobs); --tails: each note the track's next note cuts
+ *          while it is still heard (its last block over -60 dB, or a ghost), as "S position row track" (a song's
+ *          cell) or "F pattern row layer" (a FUSION layer's cell): where OFF keeps what rang on (the demo disk's
+ *          tools/tails.py) */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +31,36 @@ static void trigger(uint32_t t, uint32_t note, pl_inst_t in)
         printf("E %llu %u %u %02X:%02X\n", (unsigned long long)(frames + block_at()), t, note, in.cart, in.slot);
 }
 #define PL_TEST_TRIGGER(t, note, in) trigger(t, note, in)
+static int tails;
+static void tail(uint32_t t, const void *v);
+#define PL_TEST_NNA(t, v) tail(t, v)
 #include "../../core/play/player.c"
+static struct { int pos, row; pl_inst_t in; uint8_t note; } tl_at[PL_NCH];
+static void tail(uint32_t t, const void *p)   /* (PL_TEST_NNA: a voice the default cuts; 0: the new note's start) */
+{
+    const pl_voice_t *v = p;
+    if (!tails || t >= PL_NCH)
+        return;
+    if (!v) {                            /* (where the note starting is: the next one's "note before") */
+        struct ibxm_fm1_state st;
+        replay_fm1_state(pl_rp, &st);
+        tl_at[t].pos = st.seq_pos;
+        tl_at[t].row = st.row;
+        tl_at[t].in = pl_ch[t].ins;
+        tl_at[t].note = pl_ch[t].note;
+        return;
+    }
+    if (v->engine == EN_TB || (v->place != PL_NO_ENG && v->peak < PL_QUIET) || tl_at[t].pos < 0)
+        return;
+    if (v->acc & 15u) {                  /* (a FUSION layer: its pattern's row, the note) */
+        const rec_cart_t *c = pl_cart(tl_at[t].in.cart);
+        const uint8_t *slot = c && c->kind == REC_FUSION ? rec_slot(c, tl_at[t].in.slot, 0) : 0;
+        if (slot)
+            printf("F %u %u %u\n", rec_fusion_pattern(slot), tl_at[t].note, (v->acc & 15u) - 1u);
+    } else {
+        printf("S %d %d %u\n", tl_at[t].pos, tl_at[t].row, t);
+    }
+}
 static uint32_t block_at(void) { return pl_block_at; }
 
 #define M_PI 3.14159265358979323846
@@ -126,11 +158,15 @@ int main(int argc, char **argv)
             wav = argv[++i];
         else if (!strcmp(argv[i], "--events"))
             events = 1;
+        else if (!strcmp(argv[i], "--tails"))
+            tails = 1;
         else if (!strcmp(argv[i], "--voices") && i + 1 < argc)
             voices = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--solo") && i + 1 < argc)
             solo = atoi(argv[++i]);
     }
+    for (i = 0; i < (int)PL_NCH; i++)
+        tl_at[i].pos = -1;
     kw_init(&s1[0], &h1[0]);
     kw_init(&s1[1], &h1[1]);
     player_voice_count(voices);

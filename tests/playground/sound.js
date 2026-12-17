@@ -555,9 +555,10 @@ if (Math.abs(back) > 1) fail("TAPE STOP !08: the mix does not come back after it
     M.state.patterns[tp] = M.state.patterns[tp2] = null;
 }
 
-/* ------------- a note naming an instrument that is gone (its cartridge deleted): the track's note let go there --- */
+/* ------------- a note naming an instrument that is gone (its cartridge deleted): the track's note cut there ------ */
 /* a held Juno-106 note at row 0, a note of a cartridge no longer there at row 16 (2 s on at 120 BPM): the held note is
- * let go at row 16, as on the FM-1 (a track's note lets the one before go before it looks for what to start) */
+ * cut at row 16, as on the FM-1 (a track's note ends the one before, as NEW NOTE says, before it looks for what to
+ * start) */
 {
     const jc = M.state.carts.find(c => c && c.type === "JUNO");
     let gone = 0x10;
@@ -566,15 +567,16 @@ if (Math.abs(back) > 1) fail("TAPE STOP !08: the mix does not come back after it
     M.state.patterns[tp].cells[0] = M.newCell(57, jc.id << 8, 100);
     M.state.patterns[tp].cells[16 * 16] = M.newCell(60, gone << 8, 100);
     M.state.songs.push(Object.assign(M.newSong(), { name: "GONE", tempo: 120, ticks: 6, rpb: 4, swing: 50, order: [tp] }));
-    const i = M.state.songs.length - 1, ons = [], offs = [], on0 = A.noteOn, off0 = A.noteOff;
+    const i = M.state.songs.length - 1, ons = [], ends = [], on0 = A.noteOn, off0 = A.noteOff, cut0 = A.cut;
     P.kept.song[i] = { pos: 0, row: 0 };
     A.noteOn = (id, time, ...a) => { ons.push({ id, time }); return on0(id, time, ...a); };
-    A.noteOff = (id, time) => { offs.push({ id, time }); return off0(id, time); };
+    A.noteOff = (id, time) => { ends.push({ id, time, how: "let go" }); return off0(id, time); };
+    A.cut = (id, time, ...a) => { ends.push({ id, time, how: "cut" }); return cut0(id, time, ...a); };
     play("GONE", () => { page.PTFM.ui.song = i; P.playSong(i); }, 2.5);
-    A.noteOn = on0; A.noteOff = off0;
-    const off = ons.length ? offs.find(o => o.id === ons[0].id) : null, at = off && off.time - ons[0].time;
-    console.log(`a note of a cartridge gone at row 16: the track's held note let go ${off ? at.toFixed(3) + " s after its start" : "never"} (row 16: 2 s)`);
-    if (!off || Math.abs(at - 2) > .01) fail("a note naming an instrument that is gone does not let its track's held note go");
+    A.noteOn = on0; A.noteOff = off0; A.cut = cut0;
+    const end = ons.length ? ends.find(o => o.id === ons[0].id) : null, at = end && end.time - ons[0].time;
+    console.log(`a note of a cartridge gone at row 16: the track's held note ${end ? end.how + " " + at.toFixed(3) + " s after its start" : "never ended"} (row 16: 2 s)`);
+    if (!end || end.how !== "cut" || Math.abs(at - 2) > .01) fail("a note naming an instrument that is gone does not cut its track's held note");
     M.state.songs.pop();
     M.state.patterns[tp] = null;
 }

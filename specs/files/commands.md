@@ -1,7 +1,8 @@
 # Commands
 
 Status: **settled** (2026-10-09). The record: [the files proposal](../proposals/202610080050-fs.md),
-section 4; the punch-ins are new here.
+section 4; the punch-ins are new here; the new note commands' record: [the new note actions
+proposal](../proposals/202612171819-new-note-actions.md).
 
 A command is a code and a value, a byte each. A cell holds up to four
 ([patterns.md](patterns.md#a-cells-bytes)); they run in their order, and a converted XM cell lists its
@@ -10,7 +11,7 @@ words (`SLIDE`, `ACCENT`, `ARPEGGIO 0 4 7`, `TAPE STOP 8 ROWS`), by its code and
 engine of the track's instrument. The grid shows a command in 3 characters
 ([../ui/screens/editor.md](../ui/screens/editor.md)): a tracker effect as its letter and value (`A04`),
 an XM volume column's as `~` with FastTracker 2's sign and digit (`~-4`), PT/FM's own by name (`ACC`),
-a punch-in as `!` and its rows (`!08`), every other by its group's sign and value (`*40` a parameter,
+a punch-in as `!` and its rows (`!08`), NEW NOTE's fade as `\` and its ticks (`\08`), every other by its group's sign and value (`*40` a parameter,
 `=70` the mixer, `#3C` the FX).
 
 | Codes | Group | Scope |
@@ -192,9 +193,13 @@ DELAY 20 FRAMES`, `VIB DEPTH 40 CENTS`).
 | 0xC2 | `A+S` | both |
 | 0xC3-0xD2 | `!xx` | the punch-in effects (below) |
 | 0xD3 | `LEG` | legato: the track's held note moves to this row's note, no new attack ([below](#legato)) |
+| 0xD4 | `CUT` | NEW NOTE: CUT: the track's next note cuts this note (the default) ([below](#new-note)) |
+| 0xD5 | `CON` | NEW NOTE: CONTINUE: this note goes on, held, under the track's next notes |
+| 0xD6 | `OFF` | NEW NOTE: NOTE OFF: the track's next note lets this one go, ringing on in its release |
+| 0xD7 | `\xx` | NEW NOTE: FADE: the track's next note fades this one out over xx ticks |
 | 0xFF | | not a command: the start of a cell's list of 2-4 ([patterns.md](patterns.md#a-cells-bytes)) |
 
-`ACC`, `SLD`, `A+S` and `LEG` have no value (`00` written, any other read as `00`).
+`ACC`, `SLD`, `A+S`, `LEG`, `CUT`, `CON` and `OFF` have no value (`00` written, any other read as `00`).
 
 ### Legato
 
@@ -214,6 +219,47 @@ sound goes on as it was (the envelopes, the LFO, a sample's place), only its pit
   note.
 - **Starting from a later row** (a chase, [songs.md](songs.md)) plays the notes before it plainly: the first note
   heard always has its attack.
+
+### New note
+
+A track plays one note at a time, as in the trackers songs come from (ProTracker, Scream Tracker 3, FastTracker 2):
+**a track's next note cuts its current note,** the note it started last, held or already let go (`===`, `Kxx`) and in
+its release. The cut is NOTE CUT's (`ECx`): the note fades out over its next block (1.45 ms, no click) and is gone; it
+never comes back as a ghost. Four commands say otherwise for a note, as an instrument's new note action does in
+Impulse Tracker (`S73`-`S76`):
+
+| Shown | Note editor | The note, when the track's next note comes |
+|---|---|---|
+| `CUT` | `NEW NOTE: CUT` | is cut: the default; written, it takes back an earlier command for the note |
+| `CON` | `NEW NOTE: CONTINUE` | goes on as it is, held, under the new notes |
+| `OFF` | `NEW NOTE: NOTE OFF` | is let go into its release, ringing on |
+| `\xx` | `NEW NOTE: FADE 8 TICKS` | fades out over xx ticks (`01`-`FF`; `00` read as `01`), its level falling evenly to silence at the last, then cut |
+
+- **On the note's row or any row after it:** on a row with a note, a command is that note's, taken when it starts; on a
+  row without one (or whose note does not start a new one: below), it is the track's current note's. It holds until
+  the track's next note, which carries it out; the new note starts again from `CUT`. Of several in one cell, the last
+  counts.
+- **When:** at the tick the new note starts, a note delayed by `EDx` and one started again by `E9x` included.
+- **Not a new note** (the note playing goes on, nothing cut): a slide to the note (`3xx`, `5xy`, `~Mx`), `LEG`, a
+  note off, an instrument with no note, a row with no note.
+- **A note sent on by `CON`, `OFF` or `\xx` sounds in the background:** the track's later notes leave it be, and it
+  no longer follows the track (its volume, pitch and pan stay as they were). It ends by itself (its release, a
+  sample's end, the fade, a FUSION layer's own `ECx`), or at the song's stop or end, `CUT` (the transport's), or when the voices run out (the
+  usual order: [../ui/screens/settings.md](../ui/screens/settings.md#voices)).
+- **`===`, `Kxx` and `ECx` reach the background:** a note off lets go every note the track still holds, a note cut
+  cuts every note the track still sounds. MOD, S3M and XM never leave a note in the background, so nothing changes for
+  them.
+- **`CON` on a note already let go** changes nothing: it rings on in its release in the background, as with `OFF`.
+- **A FUSION note** is all its layers: by default the next note cuts every layer still sounding. A layer's own row in
+  the FUSION pattern takes the four commands, each for its layer (a drum cut, a pad `OFF`, in one instrument); a
+  command in the song's cell is newer and sets it for every layer of that note. A layer's `\xx` is read from its row
+  when the next note comes: if the track has named another instrument since, the layer is let go instead.
+- **A TB-303 track** keeps its own rule: a track's next note takes the line (sliding after `SLD`); the four commands
+  do nothing there.
+- **A muted track** acts as one heard: its new note starts as a ghost, the note before is cut, held on or let go.
+- **Where it holds:** a song's tracks, the EDITOR's pattern loop and DJ's decks. The keys play as before, each key's
+  note its own. LOOPS' lanes keep ringing on, as `OFF` everywhere: a loop holds none of the four
+  ([../ui/screens/loops.md](../ui/screens/loops.md)).
 
 ### Punch-ins
 
@@ -260,7 +306,7 @@ in brackets are where they sit today ([below](#the-numbers-are-fixed)).
 | 0x00-0x3F | 35 | 29: XM's unused letters, then 0x2E-0x3F (room for IT's effects) |
 | 0x40-0x7F | each engine's own 64: TB-303 6, sample instruments 14, Juno-106 24, DX7 59, CHIP 37 | the rest of each; a new engine gets 64 of its own |
 | 0x80-0xBF | 42 | 22: about five more effects |
-| 0xC0-0xFF | 20, and 0xFF for lists | 43 |
+| 0xC0-0xFF | 24, and 0xFF for lists | 39 |
 
 Beyond that, the pattern's format version allows a new cell layout (a second code byte after an escape
 code), old patterns read as before.
