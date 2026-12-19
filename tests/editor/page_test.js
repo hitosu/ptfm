@@ -16,7 +16,7 @@ const PAGE = "file://" + path.join(ROOT, "dist", "editor", "editor.html") + "?vi
 const PORT = +(process.env.PTFM_PAGE_PORT || 9339), HOST = "http://127.0.0.1:" + PORT;
 const ORDER = ["files", "dialogs", "tabs", "pictures", "keys", "new", "backup", "down", "whole", "optimize", "slices", "recorder",
     "toolong", "favorites", "slots", "sampler", "narrow", "loops_shift", "loops_live", "lsets", "automations", "seldisk", "builtin", "renumber", "juno",
-    "recorder_tape", "records"];
+    "recorder_tape", "records", "xmexport"];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let checks = 0, fails = 0;
 function check(ok, what) {

@@ -13,6 +13,20 @@ function setSong(api, d, s, link, what) {
     const it = Object.assign({}, d, { recs: [{ sub: 0, ver: d.recs[0].ver, payload: R.packSong(s) }], link: link || d.link });
     api.set(M.pruned(Object.assign({}, it, { link: Object.assign({}, it.link) })), what);
 }
+/* EXPORT XM (specs/editor.md, XM export): rendered here, the page kept free between renders */
+async function exportXm(btn, api, side) {
+    if (btn.disabled) return;
+    const label = btn.textContent;
+    btn.disabled = true;
+    try {
+        const wasm = Uint8Array.from(atob(PTFM_ED_WASM.wasm), c => c.charCodeAt(0));
+        const r = await ED.xm.exportSong(api.stWith(), side, api.draft, { wasm, progress: (n, all) => { btn.textContent = "RENDERING " + n + " / " + all; } });
+        ED.util.saveFile(r.bytes, r.name, "audio/xm");
+        U.status(r.text, { ok: true });
+    } catch (e) { U.status("EXPORT XM: " + String(e.message || e).toUpperCase(), { err: true }); }
+    btn.textContent = label;
+    btn.disabled = false;
+}
 function patternLabel(p, items) {
     return p.side === "R" ? "PATTERN " + H2(p.num) + (M.patternPlace(p, items) ? " · " + M.patternPlace(p, items) : "") : M.nameOf(p, items);
 }
@@ -28,7 +42,10 @@ T.kinds.song = function (t, api) {
         T.slider("SWING", { min: 50, max: 75, def: NEW.swing, get: () => s.swing, fmt: v => v + " %", set: v => set(x => { x.swing = v; }, "SWING " + v + " %") }),
         T.choice("AT THE END", ["LOOP", "STOP"], () => s.flags & 1, v => set(x => { x.flags = (x.flags & ~1) | v; }, v ? "AT THE END STOP" : "AT THE END LOOP")),
         T.choice("SLIDES", ["AMIGA PERIODS", "LINEAR"], () => s.flags >> 1 & 1, v => set(x => { x.flags = (x.flags & ~2) | v << 1; }, "SLIDES")),
-        T.slider("GLOBAL VOLUME", { min: 0, max: 64, def: NEW.gvol, get: () => s.gvol, set: v => set(x => { x.gvol = v; }, "GLOBAL VOLUME " + v) }));
+        T.slider("GLOBAL VOLUME", { min: 0, max: 64, def: NEW.gvol, get: () => s.gvol, set: v => set(x => { x.gvol = v; }, "GLOBAL VOLUME " + v) }),
+        h("div", { class: "rowbtns", style: "margin-top:8px" },
+            h("button", { class: "btn", title: "THE SONG AS A FASTTRACKER 2 MODULE (.XM): SYNTH SOUNDS RENDERED INTO SAMPLES",
+                onclick: e => exportXm(e.currentTarget, api, side) }, "EXPORT XM")));
 
     /* ---- the ORDER and TRIM ---- */
     const pats = items.filter(p => p.kind === K.PATTERN && !p.dim && !(side === "R" && p.num === M.FE));

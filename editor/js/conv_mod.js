@@ -203,7 +203,7 @@ ED.conv.fromModule = function (m, name) {
             if (vc.cmd) cell.cmds.push(vc.cmd);
             const e = effect(fx, fp, count);
             if (e && !cell.cmds.some(x => x[0] === e[0])) cell.cmds.push(e);
-            if (pan !== undefined && !cell.cmds.some(x => x[0] === 0x08)) cell.cmds.push([0x08, pan]);
+            if (pan !== undefined && !cell.cmds.some(x => x[0] === 0x08 || x[0] === 0x2A)) cell.cmds.push([0x08, pan]);
             if (cell.note || cell.ins >= 0 || cell.vol >= 0 || cell.cmds.length) cells.set(R.cellKey(r, c), cell);
         }
         if (p.rows > 256) warnings.push(`PATTERN ${pi}: ${p.rows} ROWS, THE FIRST 256 KEPT`);

@@ -15,7 +15,7 @@ Each change is one entry, its kind first:
 - **BUG:** something fixed;
 - **REMOVED:** something taken out.
 
-## 1.3 (2026-12-17)
+## 1.3 (2026-12-19)
 
 - FEATURE: AUTOMATIONS records in one of two modes, picked by the menu's last item (`RECORD MODE: CONTROLS` /
   `RECORD MODE: ACTIONS`; `RECORD: ACTIONS` said at the switch): CONTROLS, every key, button and knob, as before, or
@@ -54,6 +54,14 @@ Each change is one entry, its kind first:
 - CHANGE: The demo disk's songs carry OFF where a note's tail is heard into the next, so they sound as before.
 - CHANGE: The built-in instruments are kept packed in the firmware, for room. Every song sounds the same; a note's
   start costs a little more, so at the heaviest load (DJ with two busy songs) a few more late halves can come.
+- FEATURE: The EDITOR page's SONG tab has EXPORT XM: the song as an XM module for other trackers. Samples go as they
+  are; the synth engines (DX7, JUNO-106, TB-303, CHIP, FUSION) are rendered by PT/FM's own code into samples, a note's
+  length as the song holds it, with the release as a volume envelope. The order as the song plays (breaks and jumps
+  laid out, the loop kept, STOP as a last row of note offs), TEMPO outside XM's range scaled, notes that ring on under
+  the track's next note moved to channels of their own (32 at most). What XM has not (parameter, FX and send
+  commands, punch-ins, SWING, the song's FX) is left out and counted in the status line
+  ([#2](https://github.com/hitosu/ptfm/issues/2)).
+- BUG: The EDITOR page: an XM read in whose cell set a pan in the volume column lost it to its sample's own pan.
 
 ## 1.2 (2026-12-07)
 

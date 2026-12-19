@@ -532,6 +532,76 @@ The Juno-60's sliders are read unrounded (a tape value over 255; ENV A from its 
   (tracked near the note while the sound is within 40 dB of its peak); the overall level is reported, not counted. Its
   figures are in the version's report.
 
+## XM export
+
+The SONG tab's **EXPORT XM** writes the song as a FastTracker 2 module, `<SONG NAME>.xm` (the browser's download), so
+it opens in any tracker. The decisions and their reasons: [proposals/202612180150-xm-export.md](proposals/202612180150-xm-export.md).
+
+- **What goes in:** the song as the TABLE holds it (a tab's draft included), its patterns and every instrument it
+  plays, built-in ones included; the song is not changed. XM plays every note it is given: no VOICES limit, no
+  notes taken, no ghost notes.
+- **While it works** the button reads `RENDERING 12 / 40` (samples rendered / all) and the page stays usable; a
+  song of sample instruments only is written at once. Then the status line gives the file and its size, and what
+  was approximated or left out, a count a kind: `EXPORTED: ACID TEST.xm, 4.1 MB · LEFT OUT: 40 × PARAMETER
+  COMMANDS, THE SONG'S FX · 12 × TAILS CUT: NO FREE CHANNEL`.
+- **A dry run** of the song, as the player plays it (jumps, breaks, pattern loops and delays, LOOP FROM, the time
+  commands), lays it out: every note's start and end, which channel it is on, and the order. The XM's order is the
+  song **as played**: a break or a jump becomes the next entry (a pattern starting or ending at the row played), and
+  the XM loops back where the song does: its restart position, and a `Bxx` on its last row when the loop goes back
+  past the start (some players ignore the restart). A
+  song set to STOP ends on a row of note offs that keeps jumping to itself. Patterns that come out the same are
+  written once; 256 positions and 256 patterns at most (past them the song is cut, counted).
+- **Time:** TEMPO and TICKS A ROW as XM's BPM and speed. A TEMPO outside 32-255 is scaled: the speed (1-31) giving a
+  BPM in range that keeps the row's length, nearest a whole BPM (TEMPO 400 at 6 ticks: BPM 200 at 3); the ticks the
+  tick commands count (`E9x`, `ECx`, `EDx`, `Kxx`, `Rxy`, `Txy`) scale with it, and `Fxx` in the song too; `ECx`, `EDx`
+  and `Kxx` land at the row's last tick at most, as in PT/FM (XM never reaches a later one). An `Fxx`
+  is written wherever the song sets the speed or the tempo, the other half where it changes. SWING, ROWS
+  A BEAT and fast volume slides have no XM twin (counted); linear or Amiga slides as XM's flag; the global volume as
+  `Gxx` on the first row.
+- **Channels:** track n on channel n. A note that rings on (`OFF`, `CON`, `\xx`:
+  [files/commands.md](files/commands.md#new-note)) stays where it is when its track's next note comes: the track moves
+  to the first free channel (32 at most, an even count), its commands with it, every effect whose parameter leans on
+  the channel's memory written out in full there. `===`, `Kxx` and `ECx` reach every channel sounding one of the
+  track's notes; `\xx` is volume slides on the fading note's channel. No channel free: the tail is cut, counted.
+  Inside a pattern loop the rows are written once: a tail a later pass would need another channel for is cut.
+- **Cells:** a note names its XM instrument where the channel's instrument changes, after a note off, `Kxx` or
+  `ECx` on that channel (an XM channel stays silent after them until a note names its instrument), and where the
+  PT/FM cell names one after the volume slid or faded, unless the volume column can bring the volume back. XM resets
+  the volume and pan where an instrument is named. A cell naming an instrument with no note names it in XM too:
+  both reset the volume and pan there. The volume (the cell's, times the track's LEVEL and the LEVEL command's) goes
+  in the volume column wherever XM's would differ from PT/FM's. The pan is each instrument's samples' pan (the track
+  that plays it most), with `8xx` on a note naming it at another. The globals (`Fxx`, `Gxx`, `Hxy`, `EEx`) come
+  first: on a channel with nothing in that row, else in their own cell. Then the cell's commands: the volume
+  column's where it is free (else their effect twins), then the effect, an effect with no room taking the volume
+  column through its twin where it has one. `E6x` stays on its channel. What is left over is counted.
+- **Commands:** XM's effects as they are; `Uxy` as `4xy` at a quarter of its depth (at least 1); `LEG` as `3FF`
+  with no instrument (the track's next tone porta then written in full); the TB-303's `SLD` and `ACC` below.
+  Left out, counted: the instruments' parameter commands (0x40-0x7F), the mixer's sends and the FX commands
+  (0x81-0xBF), the punch-ins, `Yxy`, `9xx` on a rendered instrument, notes outside C-0 to B-7, the song's FX setup.
+- **Sample instruments** are written with their samples: the audio at its depth (16 bits where the instrument's
+  LEVEL is not 0 dB, scaled into it), START and END cut into it, the loop (forward or ping-pong; one with audio after
+  LOOP END loses it, counted), VOLUME as the sample's volume, the pitch from the sample's rate, BASE NOTE and TUNE
+  (relative note + finetune / 128 = (60 - BASE NOTE) + (TUNE - 128) / 128 + 12 log2(rate / 8,363)). An envelope other
+  than a new instrument's is measured by playing the instrument and written as an XM volume envelope of up to 12
+  points with its sustain point.
+- **Rendered instruments** (DX7, JUNO-106, TB-303, CHIP, FUSION) are played by the firmware's own code, a note at a
+  time, mono, through no FX and MASTER, and written as 16-bit samples:
+  - **a sample per note** the song plays while an instrument plays 16 notes or fewer; else one per octave, at its
+    middle note; a FUSION a sample per key, 16 keys an XM instrument;
+  - **the DX7** in up to 4 velocity bands, an XM instrument each; **the TB-303** as played: a note with its gate
+    closing half a row on (one XM instrument per row length the song uses), held notes (`SLD`) and accented ones
+    instruments of their own; a slide written as the volume column's `Mx` covering the interval in one tick, with no
+    instrument; a held line's end as `Kxx` at half the row's ticks;
+  - **each sample held** as long as the longest note it plays (2^(n/12) longer for n semitones played above it, 10 s
+    at most, longer ones counted) and then let go, its release after; the XM instrument fades a note out at its note
+    off over the release's time (an envelope of up to 12 points);
+  - **the level in the audio:** scaled so a sample instrument rendered the same way would equal its own sample, so the
+    rendered instruments and the sample instruments keep the song's balance; what clips is counted. The rate is the
+    lowest that loses nothing heard, 22,050 Hz at least;
+  - **past 128 XM instruments** the variants are merged into a sibling (the DX7's bands, the TB-303's row lengths,
+    accents and held notes), then what is still over is left out, the rendered instruments played least first; both
+    counted.
+
 ## The preview
 
 - **The firmware's own sound code:** the firmware compiled for the browser, as the emulator's, in an AudioWorklet
@@ -587,7 +657,8 @@ The Juno-60's sliders are read unrounded (a tape value over 255; ENV A from its 
   pattern picked from a list, ✎ its pattern in a tab, play from here, move, remove, add); **TRIM** (tick the
   positions to keep; REMOVE WHAT IS NO LONGER USED, on at first, shows what goes and frees on SAVE); the MIXER (each
   track's LEVEL, PAN, DUCK and SENDS); the FX SETUP (ROUTING; the chain's order by dragging an effect before or after
-  another, or by ◀ ▶ on each, by touch too; each effect on or off, its knobs, the FX screen's pictures).
+  another, or by ◀ ▶ on each, by touch too; each effect on or off, its knobs, the FX screen's pictures); **EXPORT XM**
+  ([below](#xm-export)).
 - **PATTERN** (and the EDITOR'S PATTERN), made for the mouse and the finger:
   - the grid: tracks across, rows down, the beat's rows lighter, the playing row marked; FULL, NOTE + INSTRUMENT or
     NOTES; its size (tracks 1-16, rows 1-128);

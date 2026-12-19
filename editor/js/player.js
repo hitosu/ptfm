@@ -569,6 +569,6 @@ function wire() {
     });
 }
 
-ED.player = { canPlay, isPlaying, play, playOwn, ownTime, stop, toggle, update, key, plan, wire, slotsOf, SOURCE, get engine() { return eng; }, get state() { return lastState; },
+ED.player = { canPlay, isPlaying, play, playOwn, ownTime, stop, toggle, update, key, plan, wire, slotsOf, SOURCE, imageItems, get engine() { return eng; }, get state() { return lastState; },
     get now() { return now; }, ARP, EIGHTH };
 })(globalThis.ED = globalThis.ED || {});
