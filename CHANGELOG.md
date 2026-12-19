@@ -61,6 +61,16 @@ Each change is one entry, its kind first:
   the track's next note moved to channels of their own (32 at most). What XM has not (parameter, FX and send
   commands, punch-ins, SWING, the song's FX) is left out and counted in the status line
   ([#2](https://github.com/hitosu/ptfm/issues/2)).
+- FEATURE: The EDITOR page's SONG tab exports S3M and MOD too: EXPORT with a list beside it, XM / S3M / MOD, the
+  format picked last kept by the page. The classic formats hold less (no envelopes; S3M 99 instruments; MOD 31
+  samples of 8 bits, no volume column, one effect a cell), so each rendered sample holds the note's sound with its
+  release baked in, a note let go early fades by volume slides following that release, and past the budget the
+  variants are merged first, then renders made coarser, then the instruments played least left out. MOD keeps to
+  ProTracker's three octaves, a song of 4 tracks or fewer stays a 4-channel `M.K.` file, and a MOD read in and
+  exported again keeps its samples byte for byte. What a format has not is counted in the status line, and where a
+  file goes past what Scream Tracker 3 or ProTracker reads (more than 16 or 4 channels, 16-bit samples), it says so.
+- BUG: The EDITOR page's XM export: an instrument rendered a sample an octave played its C notes from the octave
+  below's sample, rendered for that octave's notes, so a long C could run out of sound before its end.
 - BUG: The EDITOR page: an XM read in whose cell set a pan in the volume column lost it to its sample's own pan.
 
 ## 1.2 (2026-12-07)

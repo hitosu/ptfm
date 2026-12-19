@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Vasily Kazantsev */
-/* XM export (specs/editor.md, XM export): a song as a FastTracker 2 module.
+/* XM export (specs/editor.md, Export: XM, S3M, MOD): a song as a FastTracker 2 module; with o.format "s3m" or "mod"
+ * the same work handed to ED.xmClassic (xm_classic.js) to be written in that format.
  *   ED.xm.exportSong(st, side, song, o) -> Promise<{ bytes, name, counts: [[text, n]], text }>
  *     st: the page's state, side "L" or "R", song: the song's item (a tab's draft), o: { wasm: the firmware's WebAssembly
  *     (bytes or a compiled module), progress(done, all) }
@@ -68,7 +69,7 @@ const vol127 = p => p >= 64 ? 127 : p * 2;                                   /* 
 const to64 = v => v >= 127 ? 64 : Math.max(0, Math.min(64, Math.round(v / 2)));
 
 /* ---- the dry run: the song as the player plays it ---- */
-function dryRun(L, counts) {
+function dryRun(L, counts, fmt) {
     const S = L.S, npos = S.positions.length, count = (k, n) => counts.set(k, (counts.get(k) || 0) + (n || 1));
     let ntr = 1;
     for (const n of S.positions) { const p = L.pats.get(n); if (p) ntr = Math.max(ntr, p.tracks); }
@@ -213,23 +214,31 @@ function dryRun(L, counts) {
         n.hold = Math.max(0, Math.min(n.cut != null ? n.cut : Infinity, n.off != null ? n.off : Infinity) - n.start);
     }
     if (S.swing !== 50) count(T.SWING);
-    if (S.flags & R.SONG_FAST_VOL) count(T.FASTVOL);
+    if ((S.flags & R.SONG_FAST_VOL) && fmt !== "s3m") count(T.FASTVOL);   /* (S3M has them) */
     return out;
 }
 
 /* ---- time: TEMPO and TICKS A ROW as XM's BPM and speed (scaled when out of XM's range) ---- */
-function scaleTime(tempo, ticks) {
-    if (tempo >= 32 && tempo <= 255) return { bpm: tempo, speed: ticks, f: 1, scaled: false };
+function scaleTime(tempo, ticks, lo) {
+    lo = lo || 32;                                  /* (S3M's tempo starts at 33) */
+    if (tempo >= lo && tempo <= 255) return { bpm: tempo, speed: ticks, f: 1, scaled: false };
     let best = null;
     for (let s = 1; s <= 31; s++) {
         const b = tempo * s / ticks, r = Math.round(b);
-        if (r < 32 || r > 255) continue;
+        if (r < lo || r > 255) continue;
         const cost = [Math.abs(b - r), Math.abs(s - ticks)];
         if (!best || cost[0] < best.cost[0] - 1e-9 || (Math.abs(cost[0] - best.cost[0]) < 1e-9 && cost[1] < best.cost[1])) best = { bpm: r, speed: s, cost };
     }
     if (best) return { bpm: best.bpm, speed: best.speed, f: best.speed / ticks, scaled: true };
-    return { bpm: Math.max(32, Math.min(255, tempo)), speed: ticks, f: 1, scaled: true, clamped: true };
+    return { bpm: Math.max(lo, Math.min(255, tempo)), speed: ticks, f: 1, scaled: true, clamped: true };
 }
+/* the formats: XM's limits, S3M's and MOD's (a budget of samples, not instruments: each S3M instrument and MOD sample is
+ * one sound at one pitch) */
+const FMT = {
+    xm: { ins: XM_INS, lo: 32 },
+    s3m: { budget: 99, lo: 33, what: "INSTRUMENTS" },
+    mod: { budget: 31, lo: 32, what: "SAMPLES" }
+};
 
 /* ---- the renders: the firmware's WebAssembly, a note at a time ---- */
 class Renderer {
@@ -357,21 +366,26 @@ function simplify(ys, n) {
 }
 
 /* ---- the XM's instruments: what each needs ---- */
-function samplesOf(ns) {                            /* a rendered instrument's samples: one a key up to 16, else one an octave */
+/* a rendered instrument's samples: one a key up to 16, else one an octave; coarser (S3M, MOD): 1 one an octave, 2 one for
+ * all, at the middle of its notes */
+function samplesOf(ns, coarse) {
     const keys = [...new Set(ns.map(n => n.note))].sort((a, b) => a - b);
-    if (keys.length <= KEYS) return keys.map(k => ({ note: k, notes: ns.filter(n => n.note === k) }));
+    if (coarse === 2) return [{ note: Math.round((keys[0] + keys[keys.length - 1]) / 2), notes: ns.slice() }];
+    if (keys.length <= KEYS && !coarse) return keys.map(k => ({ note: k, notes: ns.filter(n => n.note === k) }));
     const oct = new Map();
     for (const n of ns) { const o = Math.floor(n.note / 12); if (!oct.has(o)) oct.set(o, []); oct.get(o).push(n); }
     return [...oct.entries()].sort((a, b) => a[0] - b[0]).map(([o, list]) => ({ note: o * 12 + 6, notes: list }));
 }
-function planInstruments(L, D, counts) {
+function planInstruments(L, D, counts, fmt) {
     const count = (k, n) => counts.set(k, (counts.get(k) || 0) + (n || 1));
+    const F = FMT[fmt || "xm"];
     const byKey = new Map();
     for (const n of D.notes) if (n.eng) { if (!byKey.has(n.key)) byKey.set(n.key, []); byKey.get(n.key).push(n); }
     const xis = [];
     for (const [key, notes] of byKey) {
         const I = inst(L, key);
-        if (I.eng === "SAMP") { const x = { kind: "samp", I, notes, name: I.name }; notes.forEach(n => { n.xi = x; }); xis.push(x); continue; }
+        /* (S3M and MOD have no envelopes: a sample instrument with one of its own is rendered, as the synths are) */
+        if (I.eng === "SAMP" && (!F.budget || envDefault(I.s))) { const x = { kind: "samp", I, notes, name: I.name }; notes.forEach(n => { n.xi = x; }); xis.push(x); continue; }
         const groups = new Map();
         const add = (g, n) => { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(n); };
         if (I.eng === "DX7") {
@@ -399,6 +413,7 @@ function planInstruments(L, D, counts) {
             xis.push(x);
         }
     }
+    if (F.budget) budget(xis, F, count);
     /* past 128: the variants merged first (DX7 bands, TB-303 row lengths and accents into a sibling, held with held), then
      * what is still over left out: the rendered ones played least first */
     const variant = x => x.kind === "render" && !x.perKey;
@@ -430,6 +445,59 @@ function planInstruments(L, D, counts) {
     xis.sort((a, b) => (a.kind === "samp" ? 0 : 1) - (b.kind === "samp" ? 0 : 1) || (a.kind === "samp" ? a.I.key - b.I.key : 0));
     xis.forEach((x, i) => { x.num = i + 1; });
     return xis;
+}
+/* S3M's 99 instruments, MOD's 31 samples: the variants merged first, then the rendered ones coarser (a sample a key, an
+ * octave, one for all; the instrument with the most first), then what is still over left out, the least played first
+ * (a rendered instrument whole, a FUSION key alone, the sample instruments last) */
+function budget(xis, F, count) {
+    const n = () => xis.reduce((a, x) => a + (x.kind === "samp" ? 1 : x.samples.length), 0);
+    const variant = x => x.kind === "render" && !x.perKey;
+    const B = F.budget, past = `${F.what} PAST ${B}`;
+    while (n() > B) {
+        let j = -1, into = null;
+        for (let i = xis.length - 1; i >= 0 && j < 0; i--) {
+            const x = xis[i];
+            if (!variant(x)) continue;
+            const sib = o => o !== x && variant(o) && o.I.key === x.I.key;
+            into = xis.find(o => sib(o) && o.held === x.held) || xis.find(sib);
+            if (into) j = i;
+        }
+        if (j < 0) break;
+        const x = xis.splice(j, 1)[0];
+        into.notes = into.notes.concat(x.notes);
+        into.samples = samplesOf(into.notes, into.coarse);
+        into.held = into.held || x.held;
+        x.notes.forEach(q => { q.xi = into; });
+        count(`VARIANTS MERGED (PAST ${B} ${F.what})`);
+    }
+    while (n() > B) {
+        let best = null;
+        for (const x of xis) if (variant(x) && (x.coarse || 0) < 2 && x.samples.length > 1 && (!best || x.samples.length > best.samples.length)) best = x;
+        if (!best) break;
+        const was = best.samples.length;
+        do { best.coarse = (best.coarse || 0) + 1; best.samples = samplesOf(best.notes, best.coarse); } while (best.samples.length >= was && best.coarse < 2);
+        if (!best.transposed) { best.transposed = true; count("RENDERS TRANSPOSED"); }
+    }
+    while (n() > B) {
+        const cand = [];
+        for (const x of xis) {
+            if (x.kind === "render" && x.perKey) for (const sm of x.samples) cand.push({ x, sm, s: 0, plays: sm.notes.length });
+            else cand.push({ x, s: x.kind === "samp" ? 1 : 0, plays: x.notes.length });
+        }
+        if (!cand.length) break;
+        cand.sort((a, b) => a.s - b.s || a.plays - b.plays);
+        const low = cand[0];
+        if (low.sm) {
+            low.x.samples = low.x.samples.filter(s => s !== low.sm);
+            low.sm.notes.forEach(q => { q.xi = null; });
+            low.x.notes = low.x.notes.filter(q => q.xi);
+            if (!low.x.samples.length) xis.splice(xis.indexOf(low.x), 1);
+        } else {
+            low.x.notes.forEach(q => { q.xi = null; });
+            xis.splice(xis.indexOf(low.x), 1);
+        }
+        count(past);
+    }
 }
 
 /* ---- rendering the samples ---- */
@@ -464,6 +532,7 @@ async function renderAll(L, D, xis, R0, o, counts) {
             }
             if (hold > HOLD_MAX) { count(T.LONG, sm.notes.filter(n => n.hold > HOLD_MAX).length); hold = HOLD_MAX; }
             const gated = x.I.eng === "TB" && !x.held;
+            sm.hold = gated ? null : hold;              /* (S3M, MOD: a note let go before it fades by volume slides) */
             const cmds = [];
             if (x.I.eng === "TB") { const acc = sm.notes[0].acc; if (x.held) cmds.push([acc ? 0xC2 : 0xC1, 0]); else if (acc) cmds.push([0xC0, 0]); }
             const secs = (gated ? first.rowLen : hold) + REL_MAX;
@@ -492,9 +561,9 @@ async function renderAll(L, D, xis, R0, o, counts) {
 function envDefault(s) { const e = s.env; return e.r1 === 99 && e.r2 === 99 && e.r3 === 99 && e.r4 === 99 && e.l1 === 99 && e.l2 === 99 && e.l3 === 99 && e.l4 === 0; }
 
 /* ---- the channels: a note that rings on stays, its track moves ---- */
-function allocate(L, D, xis, counts) {
+function allocate(L, D, xis, counts, most) {
     const count = (k, n) => counts.set(k, (counts.get(k) || 0) + (n || 1));
-    const ntr = D.ntr, cur = [];
+    const ntr = D.ntr, cur = [], CH = most || XM_CH;  /* (a MOD of 4 tracks or fewer: 4 channels) */
     for (let k = 0; k < 16; k++) cur.push(k);
     const chEnd = new Array(XM_CH).fill(0), chNote = new Array(XM_CH).fill(null);
     const endOf = n => {
@@ -519,7 +588,7 @@ function allocate(L, D, xis, counts) {
                 if (prev && prev.ch === ch && prev.rings && endOf(prev) > n.start) {
                     const used = new Set(cur.slice(0, ntr));
                     let free = -1;
-                    for (let c = 0; c < XM_CH; c++) if (!used.has(c) && chEnd[c] <= n.start) { free = c; break; }
+                    for (let c = 0; c < CH; c++) if (!used.has(c) && chEnd[c] <= n.start) { free = c; break; }
                     if (free < 0) { prev.cut = n.start; count(T.TAILS); }
                     else ch = free;
                 }
@@ -549,10 +618,13 @@ function allocate(L, D, xis, counts) {
 const MEM = { 0x01: "p1", 0x02: "p2", 0x03: "tp", 0x04: "vib", 0x05: "vs", 0x06: "vs", 0x0A: "vs", 0x07: "trem", 0x09: "ofs", 0x11: "gvs",
     0x19: "ps", 0x1B: "rtg", 0x1D: "trm" };
 const EMEM = { 1: "e1", 2: "e2", 0xA: "ea", 0xB: "eb" };
-function writeCells(L, D, xis, A, counts) {
+function writeCells(L, D, xis, A, counts, fmt) {
     const count = (k, n) => counts.set(k, (counts.get(k) || 0) + (n || 1));
-    const S = L.S, nch = Math.min(XM_CH, (A.used + 1) & ~1), ntr = D.ntr;
-    const t0 = scaleTime(S.tempo, S.ticks);
+    const F = FMT[fmt || "xm"], lo = F.lo;
+    /* (XM and MOD past 4: an even count of channels; S3M as many as are used; a MOD of 4 tracks or fewer: 4) */
+    const nch = fmt === "s3m" ? Math.min(XM_CH, A.used) : fmt === "mod" && A.used <= 4 ? 4 : Math.min(XM_CH, (A.used + 1) & ~1);
+    const S = L.S, ntr = D.ntr;
+    const t0 = scaleTime(S.tempo, S.ticks, lo);
     const grid = D.rows.map(() => Array.from({ length: nch }, (_, ch) => ({ note: 0, ins: 0, vol: 0, fx: 0, fp: 0, has: 0, ch })));
     const chIns = new Array(nch).fill(-1), chVol = new Array(nch).fill(64), chPan = new Array(nch).fill(128);
     /* (after a key off, Kxx or ECx, XM's channel is silent until a note names its instrument again) */
@@ -592,7 +664,7 @@ function writeCells(L, D, xis, A, counts) {
         /* the time commands first: they set the scaling the row's tick commands follow */
         RW.cells.forEach((c, k) => { if (!c) return; for (const [code, v] of c.cmds) if (code === 0x0F) {
             const tempo = !v ? S.tempo : v >= 0x20 ? v : tm.tempo, ticks = !v ? S.ticks : v < 0x20 ? v : tm.ticks;
-            const was = scaleTime(tm.tempo, tm.ticks), now = scaleTime(tempo, ticks);
+            const was = scaleTime(tm.tempo, tm.ticks, lo), now = scaleTime(tempo, ticks, lo);
             tm = { scaled: now.scaled, f: now.f, tempo, ticks, speed: now.speed };
             if (now.scaled) count(now.clamped ? T.CLAMP : T.TEMPO);
             /* (the one the cell sets always written, as it is where a loop or a jump comes back; the other where it changes) */
@@ -694,7 +766,7 @@ function writeCells(L, D, xis, A, counts) {
                     continue;
                 }
                 let fx = code;
-                if (code === 0x1E) {                /* (U: fine vibrato as 4xy at a quarter of its depth) */
+                if (code === 0x1E && fmt !== "s3m") {   /* (U: fine vibrato as 4xy at a quarter of its depth; S3M has U) */
                     const y = v & 15, y4 = y ? Math.max(1, Math.round(y / 4)) : 0;
                     if (y && y4 * 4 !== y) count(T.U);
                     fx = 0x04; v = (v & 0xF0) | y4;
@@ -813,9 +885,11 @@ async function exportSong(st, side, song, o) {
     o = o || {};
     instCache.clear();
     const counts = new Map(), count = (k, n) => counts.set(k, (counts.get(k) || 0) + (n || 1));
+    const fmt = o.format || "xm";
+    if (!FMT[fmt]) throw new Error("no such format: " + fmt);
     const L = load(st, side, song), S = L.S;
-    const D = dryRun(L, counts);
-    const xis = planInstruments(L, D, counts);
+    const D = dryRun(L, counts, fmt);
+    const xis = planInstruments(L, D, counts, fmt);
     const fxs = R.fxOn(S.fx);
     if (fxs & ~(1 << 7)) count(T.SONGFX);
     /* the render's numbers: free ones among the image's */
@@ -831,43 +905,14 @@ async function exportSong(st, side, song, o) {
         R0.calibrate();
         await renderAll(L, D, xis, R0, o, counts);
     }
-    const A = allocate(L, D, xis, counts);
-    const W = writeCells(L, D, xis, A, counts);
+    const A = allocate(L, D, xis, counts, fmt === "mod" && D.ntr <= 4 ? 4 : 0);
+    const W = writeCells(L, D, xis, A, counts, fmt);
     /* the order: a segment a stretch of rows as played; the loop's start a segment's start */
     const segs = [];
     for (const sg of D.segs) {
         let cur = [];
         for (const Lx of sg.Ls) { if (Lx === D.loopTo && cur.length) { segs.push(cur); cur = []; } cur.push(Lx); }
         if (cur.length) segs.push(cur);
-    }
-    const patKeys = new Map(), pats = [], order = [];
-    let restart = 0;
-    /* (a loop back to a later position: also a Bxx on the song's last row, for the players that ignore the restart) */
-    const back = D.stop || D.loopTo == null ? -1 : segs.findIndex(sg => sg[0] === D.loopTo);
-    if (back > 0 && segs.length <= XM_ORDER) {
-        const last = W.grid[segs[segs.length - 1][segs[segs.length - 1].length - 1]];
-        let ok = false;
-        for (let c = W.nch - 1; c >= 0 && !ok; c--) if (!(last[c].has & 2)) { last[c].fx = 0x0B; last[c].fp = back; last[c].has |= 2; ok = true; }
-        if (!ok) count(T.OVER);
-    }
-    /* (past 256 positions or patterns the song is cut there: STOP's row kept within both) */
-    const limP = XM_PATS - (D.stop ? 1 : 0), limO = XM_ORDER - (D.stop ? 1 : 0);
-    for (let i = 0; i < segs.length; i++) {
-        const sg = segs[i];
-        const bytes = packPattern(sg.map(Lx => W.grid[Lx])), key = sg.length + ":" + bytes.join(",");
-        let num = patKeys.get(key);
-        if (order.length >= limO) { count(T.ORDER, segs.length - i); break; }
-        if (num == null && pats.length >= limP) { count(T.PATS, segs.length - i); break; }
-        if (sg[0] === D.loopTo) restart = order.length;
-        if (num == null) { num = pats.length; patKeys.set(key, num); pats.push({ rows: sg.length, bytes }); }
-        order.push(num);
-    }
-    if (D.stop) {                                   /* (STOP: a row of note offs that jumps to itself) */
-        const row = Array.from({ length: W.nch }, () => ({ note: 97, ins: 0, vol: 0, fx: 0, fp: 0, has: 1 }));
-        row[0].fx = 0x0B; row[0].fp = Math.min(255, order.length); row[0].has |= 2;
-        pats.push({ rows: 1, bytes: packPattern([row]) });
-        restart = order.length;
-        order.push(pats.length - 1);
     }
     /* one gain for every sample: the loudest render at full scale at most (the balance kept, nothing clipped) */
     let G = 1;
@@ -912,7 +957,7 @@ async function exportSong(st, side, song, o) {
             const ls = Math.max(0, s.loop_start - s.start), le = Math.min(data.length, s.loop_end - s.start);
             const lp = s.loop && le > ls + 1;
             x.xs = [{ data, vol: Math.min(64, s.volume), pan: x.pan, rel: p.rel, fine: p.fine, loop: lp ? (s.loop === 2 ? 2 : 1) : 0,
-                loopStart: lp ? ls : 0, loopLen: lp ? le - ls : 0, name: x.name }];
+                loopStart: lp ? ls : 0, loopLen: lp ? le - ls : 0, name: x.name, pitch: { rate, b: s.base_note, tune: s.tune } }];
             x.keymap = new Array(96).fill(0);
             if (x.env) { x.envPts = envPoints(x.env, 3, W.t0.bpm); x.envSus = x.envPts.envSus; }
         } else {
@@ -929,17 +974,48 @@ async function exportSong(st, side, song, o) {
                 }
                 if (clip) count(T.CLIP);
                 const p = pitchOf(rate, sm.note, 128);
-                x.xs.push({ data, vol: 64, pan: x.pan, rel: p.rel, fine: p.fine, loop: 0, name: R.noteName(sm.note) });
+                x.xs.push({ data, vol: 64, pan: x.pan, rel: p.rel, fine: p.fine, loop: 0, name: R.noteName(sm.note), pitch: { rate, b: sm.note, tune: 128 } });
             }
-            /* the key map: a sample a key (FUSION) or the nearest */
+            /* the key map: a sample a key (FUSION) or the nearest; a note the song plays goes to the sample it was rendered
+             * with (its hold measured on it: an octave's C sits as far from the octave below's sample as from its own) */
             for (let key = 0; key < 96; key++) {
                 const midi = key + 12;
-                let bi = 0, bd = 1e9;
-                x.samples.forEach((sm, i) => { const d = Math.abs(sm.note - midi) + (sm.note > midi ? 0.1 : 0); if (d < bd) { bd = d; bi = i; } });
+                let bi = x.samples.findIndex(sm => sm.notes && sm.notes.some(n => n.note === midi)), bd = 1e9;
+                if (bi < 0) x.samples.forEach((sm, i) => { const d = Math.abs(sm.note - midi) + (sm.note > midi ? 0.1 : 0); if (d < bd) { bd = d; bi = i; } });
                 x.keymap[key] = bi;
             }
             if (x.held !== false && x.relCurve) { x.envPts = releasePoints(x.relCurve, W.t0.bpm); x.envSus = 0; }
         }
+    }
+    if (fmt !== "xm") return ED.xmClassic.write({ fmt, L, D, xis, A, W, segs, G, counts, T, R0 });
+    const patKeys = new Map(), pats = [], order = [];
+    let restart = 0;
+    /* (a loop back to a later position: also a Bxx on the song's last row, for the players that ignore the restart) */
+    const back = D.stop || D.loopTo == null ? -1 : segs.findIndex(sg => sg[0] === D.loopTo);
+    if (back > 0 && segs.length <= XM_ORDER) {
+        const last = W.grid[segs[segs.length - 1][segs[segs.length - 1].length - 1]];
+        let ok = false;
+        for (let c = W.nch - 1; c >= 0 && !ok; c--) if (!(last[c].has & 2)) { last[c].fx = 0x0B; last[c].fp = back; last[c].has |= 2; ok = true; }
+        if (!ok) count(T.OVER);
+    }
+    /* (past 256 positions or patterns the song is cut there: STOP's row kept within both) */
+    const limP = XM_PATS - (D.stop ? 1 : 0), limO = XM_ORDER - (D.stop ? 1 : 0);
+    for (let i = 0; i < segs.length; i++) {
+        const sg = segs[i];
+        const bytes = packPattern(sg.map(Lx => W.grid[Lx])), key = sg.length + ":" + bytes.join(",");
+        let num = patKeys.get(key);
+        if (order.length >= limO) { count(T.ORDER, segs.length - i); break; }
+        if (num == null && pats.length >= limP) { count(T.PATS, segs.length - i); break; }
+        if (sg[0] === D.loopTo) restart = order.length;
+        if (num == null) { num = pats.length; patKeys.set(key, num); pats.push({ rows: sg.length, bytes }); }
+        order.push(num);
+    }
+    if (D.stop) {                                   /* (STOP: a row of note offs that jumps to itself) */
+        const row = Array.from({ length: W.nch }, () => ({ note: 97, ins: 0, vol: 0, fx: 0, fp: 0, has: 1 }));
+        row[0].fx = 0x0B; row[0].fp = Math.min(255, order.length); row[0].has |= 2;
+        pats.push({ rows: 1, bytes: packPattern([row]) });
+        restart = order.length;
+        order.push(pats.length - 1);
     }
     /* the file */
     const w = new Writer();
@@ -1026,5 +1102,5 @@ function releasePoints(curve, bpm) {
     return pts.slice(0, 12);
 }
 
-ED.xm = { exportSong, scaleTime, pitchOf, T };
+ED.xm = { exportSong, scaleTime, pitchOf, T, Writer, envDefault };
 })(globalThis.ED = globalThis.ED || {});

@@ -13,19 +13,36 @@ function setSong(api, d, s, link, what) {
     const it = Object.assign({}, d, { recs: [{ sub: 0, ver: d.recs[0].ver, payload: R.packSong(s) }], link: link || d.link });
     api.set(M.pruned(Object.assign({}, it, { link: Object.assign({}, it.link) })), what);
 }
-/* EXPORT XM (specs/editor.md, XM export): rendered here, the page kept free between renders */
-async function exportXm(btn, api, side) {
+/* EXPORT (specs/editor.md, Export: XM, S3M, MOD): rendered here, the page kept free between renders; the format
+ * picked last remembered by the page */
+const FMT_KEY = "ptfm-editor-export-format", FORMATS = ["xm", "s3m", "mod"];
+const MIME = { xm: "audio/xm", s3m: "audio/s3m", mod: "audio/mod" };
+function exportFormat() {
+    try { const v = localStorage.getItem(FMT_KEY); if (FORMATS.includes(v)) return v; } catch (e) { /* (no storage: XM) */ }
+    return "xm";
+}
+async function exportSong(btn, api, side, fmt) {
     if (btn.disabled) return;
     const label = btn.textContent;
     btn.disabled = true;
     try {
         const wasm = Uint8Array.from(atob(PTFM_ED_WASM.wasm), c => c.charCodeAt(0));
-        const r = await ED.xm.exportSong(api.stWith(), side, api.draft, { wasm, progress: (n, all) => { btn.textContent = "RENDERING " + n + " / " + all; } });
-        ED.util.saveFile(r.bytes, r.name, "audio/xm");
+        const r = await ED.xm.exportSong(api.stWith(), side, api.draft, { wasm, format: fmt, progress: (n, all) => { btn.textContent = "RENDERING " + n + " / " + all; } });
+        ED.util.saveFile(r.bytes, r.name, MIME[fmt]);
         U.status(r.text, { ok: true });
-    } catch (e) { U.status("EXPORT XM: " + String(e.message || e).toUpperCase(), { err: true }); }
+    } catch (e) { U.status("EXPORT " + fmt.toUpperCase() + ": " + String(e.message || e).toUpperCase(), { err: true }); }
     btn.textContent = label;
     btn.disabled = false;
+}
+const FMT_TITLE = { xm: "A FASTTRACKER 2 MODULE (.XM)", s3m: "A SCREAM TRACKER 3 MODULE (.S3M)", mod: "A PROTRACKER MODULE (.MOD)" };
+function exportRow(api, side) {
+    const pick = h("select", { class: "mono", title: "THE FORMAT", onchange: e => {
+        try { localStorage.setItem(FMT_KEY, e.target.value); } catch (x) { /* (kept for this page only) */ }
+        btn.title = "THE SONG AS " + FMT_TITLE[e.target.value] + ": SYNTH SOUNDS RENDERED INTO SAMPLES";
+    } }, FORMATS.map(f => h("option", { value: f, selected: f === exportFormat() }, f.toUpperCase())));
+    const btn = h("button", { class: "btn", title: "THE SONG AS " + FMT_TITLE[exportFormat()] + ": SYNTH SOUNDS RENDERED INTO SAMPLES",
+        onclick: e => exportSong(e.currentTarget, api, side, pick.value) }, "EXPORT");
+    return h("div", { class: "rowbtns", style: "margin-top:8px" }, btn, pick);
 }
 function patternLabel(p, items) {
     return p.side === "R" ? "PATTERN " + H2(p.num) + (M.patternPlace(p, items) ? " · " + M.patternPlace(p, items) : "") : M.nameOf(p, items);
@@ -43,9 +60,7 @@ T.kinds.song = function (t, api) {
         T.choice("AT THE END", ["LOOP", "STOP"], () => s.flags & 1, v => set(x => { x.flags = (x.flags & ~1) | v; }, v ? "AT THE END STOP" : "AT THE END LOOP")),
         T.choice("SLIDES", ["AMIGA PERIODS", "LINEAR"], () => s.flags >> 1 & 1, v => set(x => { x.flags = (x.flags & ~2) | v << 1; }, "SLIDES")),
         T.slider("GLOBAL VOLUME", { min: 0, max: 64, def: NEW.gvol, get: () => s.gvol, set: v => set(x => { x.gvol = v; }, "GLOBAL VOLUME " + v) }),
-        h("div", { class: "rowbtns", style: "margin-top:8px" },
-            h("button", { class: "btn", title: "THE SONG AS A FASTTRACKER 2 MODULE (.XM): SYNTH SOUNDS RENDERED INTO SAMPLES",
-                onclick: e => exportXm(e.currentTarget, api, side) }, "EXPORT XM")));
+        exportRow(api, side));
 
     /* ---- the ORDER and TRIM ---- */
     const pats = items.filter(p => p.kind === K.PATTERN && !p.dim && !(side === "R" && p.num === M.FE));

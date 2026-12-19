@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Vasily Kazantsev
-/* XM export (specs/editor.md, XM export): the demo disk's songs as XM files read back by the module loader; the time
+/* XM export (specs/editor.md, Export: XM, S3M, MOD): the demo disk's songs as XM files read back by the module loader; the time
  * scaled; STOP's last row; the spare channels; a channel silenced by a note off, Kxx or ECx woken by its instrument;
  * modules given as arguments exported and imported back, both played by the firmware, their loudness compared. */
 "use strict";

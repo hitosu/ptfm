@@ -532,18 +532,27 @@ The Juno-60's sliders are read unrounded (a tape value over 255; ENV A from its 
   (tracked near the note while the sound is within 40 dB of its peak); the overall level is reported, not counted. Its
   figures are in the version's report.
 
-## XM export
+## Export: XM, S3M, MOD
 
-The SONG tab's **EXPORT XM** writes the song as a FastTracker 2 module, `<SONG NAME>.xm` (the browser's download), so
-it opens in any tracker. The decisions and their reasons: [proposals/202612180150-xm-export.md](proposals/202612180150-xm-export.md).
+The SONG tab's **EXPORT**, with its list **XM / S3M / MOD** beside it, writes the song as a FastTracker 2 module
+(`<SONG NAME>.xm`), a Scream Tracker 3 module (`.s3m`) or a ProTracker module (`.mod`), the browser's download, so it
+opens in other trackers. The list shows XM at first, then the format picked last (the page keeps it). XM holds the
+most; S3M and MOD, the classic formats, hold less, and are written with what they lose made as small as the format
+allows and counted ([S3M and MOD](#s3m-and-mod) below). The decisions and their reasons:
+[proposals/202612180150-xm-export.md](proposals/202612180150-xm-export.md) (XM) and
+[proposals/202612191846-s3m-mod-export.md](proposals/202612191846-s3m-mod-export.md) (S3M, MOD).
 
 - **What goes in:** the song as the TABLE holds it (a tab's draft included), its patterns and every instrument it
-  plays, built-in ones included; the song is not changed. XM plays every note it is given: no VOICES limit, no
-  notes taken, no ghost notes.
+  plays, built-in ones included; the song is not changed. The module plays every note it is given: no VOICES limit,
+  no notes taken, no ghost notes.
 - **While it works** the button reads `RENDERING 12 / 40` (samples rendered / all) and the page stays usable; a
   song of sample instruments only is written at once. Then the status line gives the file and its size, and what
   was approximated or left out, a count a kind: `EXPORTED: ACID TEST.xm, 4.1 MB · LEFT OUT: 40 × PARAMETER
   COMMANDS, THE SONG'S FX · 12 × TAILS CUT: NO FREE CHANNEL`.
+
+### XM
+
+The XM's layout, which S3M and MOD start from:
 - **A dry run** of the song, as the player plays it (jumps, breaks, pattern loops and delays, LOOP FROM, the time
   commands), lays it out: every note's start and end, which channel it is on, and the order. The XM's order is the
   song **as played**: a break or a jump becomes the next entry (a pattern starting or ending at the row played), and
@@ -602,6 +611,91 @@ it opens in any tracker. The decisions and their reasons: [proposals/20261218015
     accents and held notes), then what is still over is left out, the rendered instruments played least first; both
     counted.
 
+### S3M and MOD
+
+S3M has no envelopes, one sample an instrument, 99 instruments and a volume column; MOD has 31 samples in all,
+8 bits, no volume column, one effect a cell and no header for speed or tempo. Both are made from the XM's layout
+above (the dry run, the renders, the channels, the counting): each is written as an XM player plays that layout,
+channel by channel, into the format's cells. **The files keep to what Scream Tracker 3 and ProTracker themselves
+read** where that costs the song nothing; past it, the status line says so once: `20 CHANNELS: SCREAM TRACKER 3
+PLAYS 16`, `8 CHANNELS: CLASSIC PROTRACKER PLAYS 4`, `SAMPLES PAST 64,000 B: SCREAM TRACKER 3 CUTS THEM`, `16-BIT
+SAMPLES: SCREAM TRACKER 3 PLAYS 8`. What is lost is counted under the format's own names (`SAMPLES PAST 31`,
+`COMMANDS OVER MOD'S CELL`, `NOTES OUTSIDE C-1 TO B-3`, ...).
+
+- **The order** as for XM: the song as played, its loop as the restart and a `Bxx` on the last row, STOP as a last
+  row of note cuts (S3M) or `C00` on every channel (MOD) jumping to itself. **64 rows a pattern:** a stretch of the
+  song longer than 64 rows becomes patterns of 64, a break (`C00` in S3M, `D00` in MOD) on the last row of one that
+  ends early, on the row after it where that row ends a pattern loop (a break there would skip the loop); a pattern loop (`E6x`) is kept inside one pattern, the split moved to the loop's start where it would
+  cut it, else counted (`PATTERN LOOPS ACROSS 64 ROWS`). Patterns that come out the same are written once.
+  **Limits:** S3M 100 patterns and 256 positions (an even count, padded with the end mark 0xFF); MOD 128 patterns
+  (tagged `M!K!` past 64 when 4 channels) and 127 positions, the order table's unused entries 0. Past them the song
+  is cut there, counted.
+- **Time:** S3M's speed and tempo in its header (tempo 33-255, scaled outside as for XM); MOD has no header for them:
+  a song not at speed 6, BPM 125 starts with `Fxx` on row 0. Song-wide commands (`Fxx`, the breaks and jumps, STOP's
+  row) take a free cell, else the last channel's, the effect there left out, counted. **The global volume:** S3M's
+  header, `Vxx` where it changes; MOD has none: it is built into every volume written, its changes counted.
+- **Slides:** both formats slide on Amiga periods. In a song set to SLIDES LINEAR every slide, portamento and
+  vibrato is rescaled for the note's pitch and the octave it is written in, so its speed and depth in semitones stay
+  near PT/FM's: approximate, counted once (`LINEAR SLIDES APPROXIMATED`). Fast volume slides: S3M's header flag,
+  set when the song has them; MOD has none (counted, as for XM).
+- **A note's end, with no envelope:** each rendered sample holds the note's sound as long as its longest note (as
+  for XM) with the engine's own release after it, so a note held that long ends as in PT/FM. **A note let go before
+  that** (`===`, `Kxx`, a NEW NOTE `OFF`, its track moving on) **fades by volume slides that follow the release's
+  measured curve,** row by row: a slide where the drop is a step a tick or more, else a fine one (`DFx` in S3M, at
+  most `DFE`; `EBx` in MOD), always fine at 1-2 ticks a row; at volume 0 the note is cut (S3M's volume 0 or `SC0`,
+  MOD's `C00`). A release shorter than a row ends in that row's cut; a sample instrument's note (no release) is cut.
+  `CON` and `\xx` as for XM. A sample instrument with an envelope of its own is rendered as the synths are, so its
+  envelope is heard.
+- **The budget:** S3M 99 instruments, MOD 31 samples, each one sound at one pitch. Sample instruments first, one
+  each; the rendered ones take the rest, a sample a note (up to 16) as for XM. Past the budget: first the variants
+  merged (the DX7's bands, the TB-303's row lengths, accents and held notes: `VARIANTS MERGED`), then the rendered
+  instrument with the most samples made coarser (a sample an octave, then one for all its notes at their middle:
+  `RENDERS TRANSPOSED`, a note played from a sample at another pitch being that render transposed; each note the song
+  plays is mapped to the sample rendered with it, its hold measured there, in XM too), then the
+  instruments played least left out, the rendered ones first (`SAMPLES PAST 31`, `INSTRUMENTS PAST 99`). A FUSION key
+  maps to its own sample only: one left out is counted (`FUSION KEYS LEFT OUT`).
+- **S3M's samples and pitch:** the audio as for XM (16 bits where the sample or the render has them, written
+  unsigned), the pitch exact by each instrument's C-4 rate (`C2SPD`), its notes written an octave or more away where
+  that keeps `C2SPD` within 32-65,535 and the most notes inside C-0 to B-7.
+- **MOD's samples and pitch:** a period, a finetune in eighths of a semitone and the base rate its tag sets: 8,287 Hz
+  for `M.K.` and `M!K!` (as ProTracker on a PAL Amiga reads it), 8,363 Hz for `6CHN`, `8CHN` and `xxCH`. Notes within
+  ProTracker's three octaves, C-1 to B-3 (others counted). **A rendered instrument's samples** sit in the highest
+  octave holding all its notes there, one offset for the instrument (past three octaves, one a sample), resampled to
+  play at PT/FM's pitch at finetune 0; written an octave lower where the sample would pass 131,070 B. **A sample
+  instrument** keeps its audio where it can: the nearest finetune, the remainder resampled only where it is more
+  than a cent; its notes moved by octaves into the three where most fit, the sample resampled by as much. MOD's
+  samples are 8 bits: each one normalised and its default volume lowered to match, as far as keeps that volume at 32
+  or more, then dithered (TPDF); an 8-bit sample at its own rate is copied untouched. A sample past 131,070 B is cut
+  there (counted); one with no loop has loop start 0, length one word, its first word zero (ProTracker's one-shot);
+  a ping-pong loop plays forward (counted).
+- **Channels:** S3M up to 32, each a left or right channel in the header by its default pan (values under 16), the
+  stereo bit set and the pan table read; each channel's default pan the one heard most there, `S8x` where a note's
+  differs. MOD as many as the song needs, an even count up to 32 past 4 (`6CHN`, `8CHN`, `xxCH`), `8xx` on the
+  00-FF scale FastTracker 2, OpenMPT and MilkyTracker read (IBXM, and so this page's import, reads 00-80). **A song of
+  4 tracks or fewer stays a 4-channel `M.K.`:** its tails cut, or ringing on the channels its tracks leave free; its
+  tracks on Amiga's fixed pans (left, right, right, left), each on the channel nearest its pan, the song's pans and
+  `8xx` left out, counted.
+- **Cells:** S3M a note, an instrument, a volume (0-64) and one effect; XM's volume-column slides and pans become
+  effects where the cell's is free, else counted. MOD a note, a sample and one effect, no volume column: **each
+  sample's default volume** is the one most of its notes are played at, those whose cells hold an effect counted
+  first, so they need nothing. A note at another volume: its sample number where the volume is the sample's own, else
+  `Cxx` in its cell; where the cell has an effect, the sample number with `Cxx` goes on the row before if the channel
+  is silent there and its cell empty, else the volume wins over a slide, vibrato, arpeggio or portamento when it is
+  3 dB or more away, else the effect wins (a portamento up or down always wins over the volume: they add up for the
+  rest of the note); a note's cut wins over such an effect, the portamentos included (the note would ring on for its
+  whole sample); the row before takes a sample number only where the channel's last note has played its sample
+  through (a sample number would bring back one only cut); a cut leaves the channel's volume at 0, as the classic
+  trackers play it, so the next note writes its own; what loses is counted (`COMMANDS OVER MOD'S CELL`). Volume slides are scaled as the volumes are
+  (by the global volume and the sample's normalisation), `9xx` by the sample's resampling (past `9FF` counted). S3M's
+  cuts are the volume column's 0, else `SCx` from tick 1 on (Scream Tracker 3 ignores `SC0`). `E5x` is left out,
+  counted: the pitch is in each sample's `C2SPD` or finetune, which S3M's `S2x` and MOD's `E5x` would replace. In both formats
+  **every parameter is written in full** (the formats keep effect memories differently: a `D00`, `100` or `A00` would
+  read as something else or nothing); a vibrato of depth or speed 0, which moves nothing, is left out. Where the song
+  loops back, every channel's volume, sample and pan is written again. **Commands:** XM's effects as the format's
+  own (S3M's letters, `Uxy` its fine vibrato; MOD's `0xy`-`Fxx`, `Rxy` as `E9y` when its volume part is 0, `X1x` /
+  `X2x` as `E1x` / `E2x` four times coarser, `Uxy` as `4xy` at a quarter, `Gxx` / `Hxy` counted, the first `Gxx` built
+  into the volumes); what the format has not is counted, as for XM.
+
 ## The preview
 
 - **The firmware's own sound code:** the firmware compiled for the browser, as the emulator's, in an AudioWorklet
@@ -657,8 +751,8 @@ it opens in any tracker. The decisions and their reasons: [proposals/20261218015
   pattern picked from a list, ✎ its pattern in a tab, play from here, move, remove, add); **TRIM** (tick the
   positions to keep; REMOVE WHAT IS NO LONGER USED, on at first, shows what goes and frees on SAVE); the MIXER (each
   track's LEVEL, PAN, DUCK and SENDS); the FX SETUP (ROUTING; the chain's order by dragging an effect before or after
-  another, or by ◀ ▶ on each, by touch too; each effect on or off, its knobs, the FX screen's pictures); **EXPORT XM**
-  ([below](#xm-export)).
+  another, or by ◀ ▶ on each, by touch too; each effect on or off, its knobs, the FX screen's pictures); **EXPORT**
+  with its list XM / S3M / MOD ([below](#export-xm-s3m-mod)).
 - **PATTERN** (and the EDITOR'S PATTERN), made for the mouse and the finger:
   - the grid: tracks across, rows down, the beat's rows lighter, the playing row marked; FULL, NOTE + INSTRUMENT or
     NOTES; its size (tracks 1-16, rows 1-128);

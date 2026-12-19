@@ -4587,10 +4587,15 @@ controls as you move them.</p>
 <dl class="params">
 <dt>Song</dt><dd>Its properties (NAME, TEMPO, TICKS A ROW, ROWS A BEAT, SWING, AT THE END), its order (each position's
 pattern from a list, moved, removed or added), TRIM (tick the positions to keep), the MIXER (each track's LEVEL, PAN,
-DUCK and SENDS) and the <a href="#fx">FX</a> setup (the chain's order by dragging, each effect on or off, its knobs). <b>EXPORT XM</b>
-saves the song as an XM module for other trackers: samples as they are, the synth sounds rendered into samples
-(the button counts them), the order as the song plays. What XM has no place for (parameter, <a href="#fx">FX</a> and send commands,
-punch-ins, SWING, the song's <a href="#fx">FX</a>) is left out, and the status line says how much.</dd>
+DUCK and SENDS) and the <a href="#fx">FX</a> setup (the chain's order by dragging, each effect on or off, its knobs). <b>EXPORT</b>
+saves the song as a module for other trackers, in the format picked in the list beside it: <b>XM</b>, <b>S3M</b> or
+<b>MOD</b> (the page keeps the one picked last). Samples go as they are, the synth sounds are rendered into samples
+(the button counts them), the order as the song plays. What the format has no place for (parameter, <a href="#fx">FX</a> and send
+commands, punch-ins, SWING, the song's <a href="#fx">FX</a>) is left out, and the status line says how much. XM keeps the most. S3M
+and MOD, the classic formats, hold less: a note let go early fades by volume slides, and when a song needs more
+samples than the format has (99 instruments in S3M, 31 samples in MOD), sounds are shared or left out. MOD's
+samples are 8-bit, its notes stay within ProTracker's three octaves, and a song of up to 4 tracks becomes a classic
+4-channel file.</dd>
 <dt>Pattern</dt><dd>The grid, made for the mouse and the finger: a click picks a cell, a drag marks a block. The
 cell's panel has a keyboard of the FM-1's 27 keys with NOTE OFF and NO NOTE, the instrument picked from a list of the
 cartridges by name, the volume, and up to four commands, each with its meaning in words. On the computer's keyboard,
