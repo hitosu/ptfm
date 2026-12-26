@@ -176,9 +176,15 @@ function params(t, api, kind, s, c, o) {
         const items = api.st[t.side], named = S.sampleNamed(api.draft, items, s.sample);
         const e = named ? M.sampleEntry(named, items) : null;
         const max = e ? e.length : 1 << 20;
+        /* the points up close (ED.points), where the sample's audio is there to show; a slider's point snaps as theirs */
+        const x = e && e.rate ? ED.points.wave(named) : null;
+        const setPt = (f, v, n) => { if (v === s[f]) api.refresh(); else upd(f, v, n); };
+        const near = x ? ED.points.card({ t, s, x, rate: e.rate, set: setPt, live: (f, v) => live(c2 => mutSlot(c2, f, v)) }) : null;
+        const fix = (f, v) => near ? near.fix(f, v) : v;
         const pts = [["start", "START"], ["end", "END"], ["loop_start", "LOOP START"], ["loop_end", "LOOP END"]].map(([f, n]) =>
-            T.slider(n, { min: 0, max, def: f === "end" || f === "loop_end" ? max : 0, get: () => Math.min(max, s[f]), fmt: v => e && e.rate ? (v / e.rate).toFixed(3) + " S" : String(v), acc: col, set: v => upd(f, v, n),
-                live: v => live(x => mutSlot(x, f, v)) }));
+            T.slider(n, { min: 0, max, def: f === "end" || f === "loop_end" ? max : 0, get: () => Math.min(max, s[f]), fmt: v => e && e.rate ? (v / e.rate).toFixed(3) + " S" : String(v), acc: col,
+                set: v => { if (near) near.say(f, v); setPt(f, fix(f, v), n); },
+                live: v => { const w = fix(f, v); if (near) near.show(f, w); live(c2 => mutSlot(c2, f, w)); } }));
         /* SAMPLE: any sample on the panel (the other values stay); REPLACE SAMPLE: the same pick, every value back to a new
          * instrument's */
         const all = S.samplesOn(items, api.draft.pending);
@@ -192,8 +198,9 @@ function params(t, api, kind, s, c, o) {
             all.map(x => h("option", { value: x.item.id, selected: x.item.id === (named && named.id) }, sampleText(x.item, items))));
         const replaceBtn = h("button", { class: "btn small", disabled: !all.length, title: "PICK A SAMPLE: THE INSTRUMENT PLAYS IT AS A NEW ONE WOULD", onclick: () => pickSample(t, api, "REPLACE SAMPLE", t.slot) }, "REPLACE SAMPLE");
         const mutEnv = (x, f, val) => { const q = x.instruments[t.slot]; x.instruments[t.slot] = Object.assign({}, q, { env: Object.assign({}, q.env, { [f]: val }) }); };
-        return [T.picSection("THE SAMPLE INSTRUMENT", [pic("EDIT", W.EDIT).el, details()], T.field("SAMPLE", smp), h("div", { class: "rowbtns", style: "margin-bottom:6px" }, replaceBtn), ...pts, ...sl(mutSlot, D.SAMPLER_INST),
-            h("h5", null, "THE ENVELOPE"), ...sl(mutEnv, D.ENV, s.env, "", nd.env))];
+        /* (the views first, in sight as the page opens) */
+        return (near ? [near.el] : []).concat([T.picSection("THE SAMPLE INSTRUMENT", [pic("EDIT", W.EDIT).el, details()], T.field("SAMPLE", smp), h("div", { class: "rowbtns", style: "margin-bottom:6px" }, replaceBtn), ...pts, ...sl(mutSlot, D.SAMPLER_INST),
+            h("h5", null, "THE ENVELOPE"), ...sl(mutEnv, D.ENV, s.env, "", nd.env))]);
     }
     return [];
 }

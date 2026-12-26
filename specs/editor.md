@@ -816,7 +816,19 @@ SAMPLES: SCREAM TRACKER 3 PLAYS 8`. What is lost is counted under the format's o
   stays; one step of the tab's UNDO) and **REPLACE SAMPLE** (a pick of any sample on the panel: the instrument then
   plays it as a new one would, every slider back to a new instrument's, its name following when it was the old
   sample's), and on an empty slot **CREATE** (a pick of any sample on the panel: a new instrument there playing it
-  whole, named after it). Every instrument page has a keyboard of the FM-1's 27 keys
+  whole, named after it).
+  - **The points up close,** on a sampler's instrument, under its name and level: START, END and, with a loop,
+    LOOP START and LOOP END each in a zoomed view of the sample around the point, 64 to 16,384 samples wide (one ZOOM
+    for all, 256 at first), drawn at its own height so that a quiet end shows. A press or a drag in a view puts the
+    point there; ◀ and ▶ move it by one sample. **THE SEAM** shows what is heard as the loop goes round: the samples up to its end (LOOP END, or END
+    when it comes first), then those from LOOP START, or back from the end in PING-PONG.
+  - **SNAP TO ZERO** (OFF at first, kept in this browser): a point set, in its view or by its slider, goes to the
+    nearest zero crossing where the wave goes up, at most 50 ms away (none there: it stays where it was put, and the
+    status line says so); ◀ and ▶ go from one crossing to the next. All the points take the same direction, so a
+    FORWARD loop between two crossings joins without a jump. The sample's own ends stay reachable, and a loop's points
+    keep the loop room. Turning it on moves nothing. It matches the wave's level at the seam, not its shape, and a
+    short loop's length is its pitch: a crossing a whole number of waves away keeps it.
+  - Every instrument page has a keyboard of the FM-1's 27 keys
   to play it by mouse, touch, the computer's keys, or a MIDI keyboard picked from the computer's inputs; the list
   offers the VIRTUAL MIDI KEYBOARD too, the computer's keys played anywhere on the tab but in a field (`Z S X D C …`
   from F3 as the FM-1's keys, `[` and `]` the octave), the keys pressed lit on the keyboard. The choice is the
@@ -1156,6 +1168,8 @@ preview cannot hold (a long one at 16 bits passes its room near 20 s) plays thro
   audio, cut short, with no loop or one past the end, its note and fraction; a short loop's rate, the seam of a loop to
   the end; `IMPORTED` made, filled, full, its emptied places. In the headless Chrome: the question once for two sounds,
   answered each way, UNDO, a sample's DELETE.
+- **The points up close:** in Node, the crossings, the nearest one within reach and within the other points, the steps,
+  the seam of each loop; in the headless Chrome, a drag, the steps, the zoom, SNAP TO ZERO from a view and a slider, UNDO.
 - **Juno banks and tapes** ([above](#juno-106-banks)): the repository holds no factory patches, libraries or
   recordings found elsewhere, so the tests make their own from patches of their own (every field at its ends and
   between): `.syx` (panel copies, `32` messages, gaps, other bytes, a DX7 dump in the same file), `.106` (written with

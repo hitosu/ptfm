@@ -378,6 +378,13 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 16px; background: v
 .slicelist { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }
 .slicelist .slice { white-space: nowrap; }
 .slicelist .slice.on .btn { border-color: var(--lblue); color: var(--lblue); }
+/* a sampler instrument's points up close */
+.ptgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; margin-top: 10px; }
+.ptfig { margin: 0; min-width: 0; }
+.ptfig figcaption { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-bottom: 5px; font: 700 10px/1 var(--sans); letter-spacing: .12em; color: var(--lcyan); }
+.ptfig figcaption .mono { color: var(--white); letter-spacing: 0; font-size: 12px; margin-right: auto; }
+.ptfig canvas { width: 100%; height: 110px; display: block; background: #000; border: 1px solid var(--line); cursor: crosshair; touch-action: pan-y; }
+.ptfig canvas.still { cursor: default; }
 .wavebox canvas { width: 100%; height: 220px; display: block; background: #000; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
 .sinfo { display: grid; gap: 4px; font-size: 12px; margin-top: 10px; }
 .sinfo b { color: var(--lcyan); font: 700 10px var(--sans); letter-spacing: .12em; display: inline-block; width: 84px; }

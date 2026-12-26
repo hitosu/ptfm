@@ -92,7 +92,8 @@ instruments that play it, in every sampler on its panel. Their START, END and lo
 OPTIMIZE (below) makes it smaller.</dd>
 <dt>Sampler</dt><dd>The cartridge's name and its instruments in a list (64 slots). An instrument's page has its
 <b>SAMPLE</b> (any sample on the panel; picking another re-points the instrument, keeping its other settings),
-START, END, the loop, BASE NOTE, TUNE, VOLUME and the envelope, each with the FM-1's picture. On an instrument,
+START, END, the loop, BASE NOTE, TUNE, VOLUME and the envelope, each with the FM-1's picture. <b>THE POINTS UP
+CLOSE</b> (<a href="#editor-page-points">below</a>) shows them zoomed in. On an instrument,
 <b>REPLACE SAMPLE</b> picks a sample from the panel and the instrument plays it as a new one would, every setting back to a
 new instrument's; <b>DELETE</b> takes the instrument and leaves its sample. On an empty slot, <b>CREATE</b> picks a sample
 and makes an instrument there that plays it whole, named after it. <b>THE SAMPLES IT USES</b> lists each sample its
@@ -174,6 +175,23 @@ FUSION cartridge whose instrument plays slice 1 on C-4, slice 2 on C#4 and up, a
 <p>New samples are named after the one they came from, with two digits (<i>KICK00</i>, <i>KICK01</i>), and are samples
 of their own on the same panel; on the FM-1 panel they take free sample numbers (the page says when none is left,
 <b>ALL 256 SAMPLE NUMBERS USED</b>). A sampler holds 64 instruments.</p>
+</section>
+
+<section class="topic" id="editor-page-points">
+<h3>Setting a loop up close</h3>
+<p>In a sampler's tab, <b>THE POINTS UP CLOSE</b> shows the sample around the instrument's START, END, LOOP START and LOOP
+END (the last two with a loop on), each point in the middle of its view.</p>
+<ul>
+<li>Press or drag in a view: the point goes there. The arrow buttons above the view move it by one sample; ZOOM's <b>+</b> and
+<b>−</b> work on every view.</li>
+<li><b>THE SEAM</b> shows what you hear as the loop goes round: its end, then its start. A jump at the line is a
+click.</li>
+<li><b>SNAP TO ZERO</b> puts a point you set, in a view or with its slider, at the nearest place where the wave goes up
+through zero, so that the loop's ends meet; the arrow buttons then go from one such place to the next. It moves
+nothing until you set a point. With no such place near, the point stays where you put it.</li>
+</ul>
+<p>A loop of a few waves plays at the pitch its length gives: if the note goes out of tune, step LOOP END until the seam's
+two sides also have the same shape.</p>
 </section>
 
 <section class="topic" id="editor-page-room">

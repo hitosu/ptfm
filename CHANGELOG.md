@@ -76,6 +76,10 @@ Each change is one entry, its kind first:
   points, the root note and the fine tuning a WAV file holds, to be copied into other samplers. A short loop keeps
   its pitch: its sound is taken at a rate that keeps the loop's length
   ([#4](https://github.com/hitosu/ptfm/issues/4)).
+- FEATURE: The EDITOR page: a sampler instrument's THE POINTS UP CLOSE: START, END, LOOP START and LOOP END each in a
+  zoomed view, set there by a press, a drag or one sample at a time, and THE SEAM, what is heard as the loop goes round.
+  SNAP TO ZERO puts a point set, there or by its slider, at the nearest zero crossing
+  ([#5](https://github.com/hitosu/ptfm/issues/5)).
 - CHANGE: The EDITOR page: DELETE of a sample on the TABLE takes only the instruments that play it, as on the FM-1
   panel; the samplers stay, and so do the patterns and songs that use them. It took all of those before.
 - BUG: The EDITOR page: a sound made at another rate lost level over its first and last samples, so a loop that runs to

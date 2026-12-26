@@ -26,5 +26,6 @@ node tests/editor/juno60_test.js
 node tests/editor/slices_test.js
 node tests/editor/favorites_test.js
 node tests/editor/slotops_test.js
+node tests/editor/points_test.js
 node tests/editor/pictures_test.js build/editor/wasm/ptfm.wasm
 echo "EDITOR: ALL PASSED"
