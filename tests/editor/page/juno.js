@@ -69,6 +69,8 @@ module.exports = async api => {
     check(q3 && q3.all, "juno: with several files dropped, the question has FOR ALL");
     await evaluate(`(() => { const c = document.querySelector("#dlg input[type=checkbox]"); c.click(); return c.checked; })()`);
     await api.button("CARTRIDGE");
+    check(!!await waitDlg("MAKE AN INSTRUMENT FOR THE SAMPLE?"), "juno: the sound that is a sample: an instrument for it? asked once the files are read");
+    await api.button("SAMPLE ONLY");
     const fail = await waitDlg("A TAPE NOT READ");
     const st3 = await api.status();
     check(fail && /BROKEN106\.WAV: NOT READ: THE TAPE'S CHECKSUM IS WRONG/.test(fail.text) && fail.keys.join() === "OK",
@@ -85,6 +87,8 @@ module.exports = async api => {
     await api.drop([files.good]);
     await waitDlg("TAPE106.WAV");
     await api.button("SAMPLE");
+    await waitDlg("MAKE AN INSTRUMENT FOR THE SAMPLE?");
+    await api.button("SAMPLE ONLY");
     const st4 = await added();
     check(/TAPE106\.WAV: A SAMPLE/.test(st4) && await evaluate(`ED.app.st.L.some(i => i.kind === ED.rec.KIND.SAMPLE) && !ED.app.st.L.some(i => i.kind === ED.rec.KIND.JUNO)`),
         "juno: SAMPLE: a sample, no cartridge: " + st4);

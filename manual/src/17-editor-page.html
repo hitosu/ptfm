@@ -33,7 +33,7 @@ or opens it. Each panel shows its items as DETAILS (a row each, with sizes and w
 <li><b>A sample is an item of its own,</b> not a part of a sampler: on the FM-1 panel it has its number (<i>23 KICK</i>),
 on the TABLE none. A sampler holds instruments only (its row shows how many samples they play, <i>SAMPLER · 10 INSTR · 7
 SMP</i>), and the instruments of any sampler can play any sample on their panel. DELETE on a sample asks first and takes
-the instruments that play it, in every sampler there; DELETE on a sampler takes its instruments, and ALSO WHAT ONLY IT
+the instruments that play it, in every sampler on that panel, the samplers staying; DELETE on a sampler takes its instruments, and ALSO WHAT ONLY IT
 USES takes the samples no other sampler plays.</li>
 <li><b>Older forms are converted as the page loads them</b> (READ, a disk, a backup, what the TABLE keeps): a sampler of an
 older PT/FM becomes a sampler of instruments and samples of their own, the same sample used by two samplers becoming one.
@@ -122,10 +122,16 @@ number. It has no preview: an automation plays the FM-1's own controls.</dd>
 <section class="topic" id="editor-page-sounds">
 <h3>Your own sounds</h3>
 <p>A sound dropped on the page becomes a <i>sample</i>, a recording. To play it from the FM-1's keys it also needs
-an <i>instrument</i> that plays it: the instrument sets its note, loop and envelope. The page does not make one for
-you. On the page:</p>
+an <i>instrument</i> that plays it: the instrument sets its note, loop and envelope. The page makes one if you say
+so. On the page:</p>
 <ol class="steps">
-<li>Drop the sound (WAV, FLAC, MP3, OGG ...) on the TABLE.</li>
+<li>Drop the sound (WAV, FLAC, MP3, OGG ...) on the TABLE, or several at once. The page asks once whether to make an
+instrument for each. <b>MAKE INSTRUMENTS</b> puts them in a sampler named <i>IMPORTED</i> on the TABLE (then <i>IMPORTED
+1</i>, <i>IMPORTED 2</i>, when its 64 places are taken), each playing its whole sample, with the loop and the note a WAV
+file holds. <b>SAMPLES ONLY</b> makes the samples alone.</li>
+<li>To use such an instrument, open IMPORTED, pick it (or several) and <b>COPY</b>, then <b>PASTE</b> in the tab of a
+sampler on the FM-1 panel and SAVE: its sample comes along, and its loop. Then WRITE. The next steps are for a sample
+with no instrument.</li>
 <li>Drag it onto the FM-1 panel: it becomes a sample there, at a free number, on its own, in no sampler. Dragged
 onto a sampler cartridge's item, it comes with an instrument at the cartridge's first empty slot, playing it whole and
 named after it (64 instruments at most in a sampler).</li>
@@ -249,7 +255,8 @@ filter's cutoff and its movements, the LFO, the levels): the two share one desig
 on each. What the Juno-106 has no place for is left out: the Juno-60's PWM by the envelope becomes the closest manual
 setting, its LFO TRIGGER is dropped, and RANGE is 8'. A Juno-60 patch damaged on the tape leaves its slot
 empty, the others in their places.</dd>
-<dt>Sounds</dt><dd>WAV, FLAC, MP3, OGG and the rest: a sample, at the lowest rate that loses nothing heard.</dd>
+<dt>Sounds</dt><dd>WAV, FLAC, MP3, OGG and the rest: a sample, at the lowest rate that loses nothing heard, and an
+instrument for it if you want one (<a href="#editor-page-sounds">above</a>).</dd>
 </dl>
 <p>Take only a part (some patterns, a cut of a sound) in the item's tab, then move it to the FM-1 panel and
 WRITE.</p>

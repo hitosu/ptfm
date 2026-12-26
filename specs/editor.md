@@ -244,11 +244,11 @@ Two panels: **TABLE** on the left, **FM-1** on the right, and between them two a
   FM-1 panel goes back to its default.
 - **Otherwise it asks,** with ALSO WHAT ONLY IT USES, on at first: what goes with it (patterns, cartridges, samples
   nothing else uses) and the bytes it all frees. On the FM-1 panel that is the quick way to make room.
-- **A sample on the FM-1 panel** takes the instruments that name it, in every sampler there, after the page's own
-  question saying how many (as the FM-1's DELETE does, [files/instruments.md](files/instruments.md#deleting)); what
-  named those instruments is as for any deleted instrument. On the TABLE, whose items have no numbers, it takes
-  what uses it as any DELETE there (the instruments, and what uses those). A sampler cartridge's DELETE takes its
-  instruments; **ALSO WHAT ONLY IT USES** takes the samples no other sampler's instrument names.
+- **A sample, on either panel,** takes the instruments that name it, in every sampler there, after the page's own
+  question saying how many (as the FM-1's DELETE does, [files/instruments.md](files/instruments.md#deleting)); the
+  samplers stay with empty slots, and what named those instruments is as for any deleted instrument. A sampler
+  cartridge's DELETE takes its instruments; **ALSO WHAT ONLY IT USES** takes the samples no other sampler's instrument
+  names.
 - **A FAVORITES cartridge never goes along with what it names:** deleting an instrument or a cartridge leaves the
   favourites naming it as they are, `MISSING` in grey, as on the FM-1; a FAVORITES cartridge's own DELETE never takes
   its sources (ALSO WHAT ONLY IT USES leaves them); and a cartridge a favourite names is still used, so deleting a
@@ -391,8 +391,28 @@ done afterwards, in the item's tab ([the tabs](#the-tabs)).
   the lowest rate that loses nothing heard (the highest frequency the sound holds, measured, under half the rate),
   8 bits, coded in PTR as the packer codes it ([files/ptr.md](files/ptr.md)). The TABLE keeps the file's own audio
   beside it, so a later cut, rate or depth starts from the original. A sound longer than a sample can be is kept as
-  a loose sample `TOO LONG` ([below](#too-long-for-the-fm-1)), not refused. Every sound is first tried as a recording
+  a loose sample `TOO LONG` ([below](#too-long-for-the-fm-1)), not refused. A drop of sounds asks once whether to
+  make an instrument for each ([below](#an-instrument-for-each-sound)). Every sound is first tried as a recording
   of a Juno-106's or a Juno-60's tape ([below](#juno-tape-recordings)), which can become a Juno-106 cartridge.
+
+### An instrument for each sound
+
+- **A drop that brought samples asks once,** however many, when all its files are read: `MAKE AN INSTRUMENT FOR EACH OF
+  THE 5 SAMPLES?` (`FOR THE SAMPLE?`), saying how many bring a loop and that an instrument plays the whole sample, so
+  OPTIMIZE keeps the whole length. `MAKE INSTRUMENTS`, or `SAMPLES ONLY` (Esc too). A sample `TOO LONG` gets no
+  instrument, as none may name it, and a drop of nothing else does not ask. The samples and their instruments are one
+  step of UNDO. Modules bring samplers of their own; takes and slices do not ask.
+- **They go into the TABLE's sampler `IMPORTED`,** made when there is none, to be copied from there into other
+  samplers (COPY and PASTE bring the sample along). Each takes the first empty slot that nothing names; with all 64
+  taken, `IMPORTED 1`, then `IMPORTED 2` and on. They are found by name: one renamed is a sampler like any other.
+- **An instrument plays its sample whole,** named after it, with what a WAV's `smpl` chunk says: its first loop
+  (FORWARD or PING-PONG; a backward one FORWARD; its end there is the last frame played, LOOP END one past it), its
+  note as BASE NOTE, the note's fraction as TUNE. Other formats bring no loop.
+- **A short loop keeps its pitch:** a sound with a loop is taken at the lowest rate, from the proposed one up, whose
+  whole samples keep the loop's length within 2 cents, else at its own. A sound made at another rate keeps its level
+  up to its first and last sample, so a loop that runs to the end does not click.
+- **A sample deleted takes its instrument with it,** the sampler staying, as in every sampler
+  ([DELETE](#delete-and-delete-all)). A sample moved alone to the FM-1 panel leaves its instrument, and so its loop, on the TABLE.
 
 ### MIDI files
 
@@ -1132,6 +1152,10 @@ preview cannot hold (a long one at 16 bits passes its room near 20 s) plays thro
   a drop and new samples kept so, refused by moves and kits, OPTIMIZE and TRIM making it fit, a lost original); in the
   headless Chrome with a fake input, a take saved, replaced, discarded, the input gone, SAVE AS A NEW SAMPLE (a full
   sampler, a sampler's open tab), SAVE AS SAMPLES, MAKE A KIT played by the preview, `TOO LONG` refused until it fits.
+- **An instrument for each sound** ([above](#an-instrument-for-each-sound)): in Node, a `smpl` chunk before and after the
+  audio, cut short, with no loop or one past the end, its note and fraction; a short loop's rate, the seam of a loop to
+  the end; `IMPORTED` made, filled, full, its emptied places. In the headless Chrome: the question once for two sounds,
+  answered each way, UNDO, a sample's DELETE.
 - **Juno banks and tapes** ([above](#juno-106-banks)): the repository holds no factory patches, libraries or
   recordings found elsewhere, so the tests make their own from patches of their own (every field at its ends and
   between): `.syx` (panel copies, `32` messages, gaps, other bytes, a DX7 dump in the same file), `.106` (written with

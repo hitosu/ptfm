@@ -71,6 +71,15 @@ Each change is one entry, its kind first:
   file goes past what Scream Tracker 3 or ProTracker reads (more than 16 or 4 channels, 16-bit samples), it says so.
 - BUG: The EDITOR page's XM export: an instrument rendered a sample an octave played its C notes from the octave
   below's sample, rendered for that octave's notes, so a long C could run out of sound before its end.
+- FEATURE: The EDITOR page: sounds dropped on the TABLE can get an instrument each, asked once a drop. The instruments go
+  into a sampler named `IMPORTED` (`IMPORTED 1`, `2` ... once it is full), playing the whole sample with the loop
+  points, the root note and the fine tuning a WAV file holds, to be copied into other samplers. A short loop keeps
+  its pitch: its sound is taken at a rate that keeps the loop's length
+  ([#4](https://github.com/hitosu/ptfm/issues/4)).
+- CHANGE: The EDITOR page: DELETE of a sample on the TABLE takes only the instruments that play it, as on the FM-1
+  panel; the samplers stay, and so do the patterns and songs that use them. It took all of those before.
+- BUG: The EDITOR page: a sound made at another rate lost level over its first and last samples, so a loop that runs to
+  the end of the sample clicked at its seam.
 - BUG: The EDITOR page: an XM read in whose cell set a pan in the volume column lost it to its sample's own pan.
 
 ## 1.2 (2026-12-07)

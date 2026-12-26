@@ -88,6 +88,7 @@ function remap(items, side, cart, map) {
  *     the sample
  *   replaceSample(draft, side, at, sample, items) -> the same, as a new instrument's values with the old name followed
  *   addInstruments(item, side, samples) -> { ok, item, msg }: samples dropped on a sampler get an instrument each
+ *   importInstruments(items, list) -> { items, names }: a drop's sounds, an instrument each in the TABLE's IMPORTED samplers
  *   usedSamples(draft, items) -> [{ num, item (null: missing), slots: [at] }] in the order they are first named
  *   equalSample(items, src) -> the sample of `items` equal to src (its whole record), or null
  *   bringSamples(items, draft, side, srcs, layout) -> { ok, bring, fresh, msg }, numberForMissing(items, draft, side, num):
@@ -136,6 +137,43 @@ function addInstruments(item, side, samples) {
     let d = item;
     samples.forEach((s, k) => { d = pointTo(d, side, free[k], newInstrument(s, 0), s); });
     return { ok: true, item: d, at: free.slice(0, samples.length) };
+}
+/* the sounds a drop brought, an instrument each in the TABLE's IMPORTED samplers (specs/editor.md, Drops and conversions):
+ * items: the TABLE with the new samples; list: [{ item (the sample), play (values over a new instrument's: the loop, BASE
+ * NOTE, TUNE) }]. The first empty slot nothing names, of IMPORTED, then IMPORTED 1, 2 ...; none left: the next one made.
+ * -> { items, names: [the samplers that took them] } */
+const IMPORTED = "IMPORTED";
+/* an IMPORTED sampler's place among them, by its name: IMPORTED 0, IMPORTED 1 1 ...; -1 any other item */
+function importedAt(it) {
+    const m = it.kind === K.SAMPLER && !it.dim ? /^IMPORTED(?: ([1-9]\d{0,2}))?$/.exec(R.unpackSampler(it.recs[0].payload).name) : null;
+    return m ? +(m[1] || 0) : -1;
+}
+function importInstruments(items, list) {
+    const names = [];
+    const carts = items.map(item => ({ item, at: importedAt(item) })).filter(x => x.at >= 0).sort((a, b) => a.at - b.at)
+        .map(x => Object.assign(x, { name: x.at ? IMPORTED + " " + x.at : IMPORTED }));
+    const roomIn = x => {
+        const c = R.unpackSampler(x.item.recs[0].payload), named = new Set(refs(items, "L", x.item).map(r => r.slot)), out = [];
+        for (let i = 0; i < 64; i++) if (!c.instruments[i] && !named.has(i)) out.push(i);
+        return out;
+    };
+    for (const x of carts) x.free = roomIn(x);
+    const fresh = [];
+    for (const s of list) {
+        let x = carts.find(y => y.free.length);
+        if (!x) {
+            let at = 0;
+            while (carts.some(y => y.at === at)) at++;
+            const name = at ? IMPORTED + " " + at : IMPORTED;
+            x = { at, name, free: Array.from({ length: 64 }, (_, i) => i), item: { id: M.newId(), side: "L", kind: K.SAMPLER, num: null, orig: null, link: {},
+                src: "ADDED SOUNDS", name, recs: [{ sub: 0, ver: R.VERSION[K.SAMPLER], payload: R.packSampler({ name, instruments: [] }) }] } };
+            carts.push(x); fresh.push(x);
+        }
+        x.item = pointTo(x.item, "L", x.free.shift(), Object.assign(newInstrument(s.item, 0), s.play), s.item);
+        if (!names.includes(x.name)) names.push(x.name);
+    }
+    const by = new Map(carts.map(x => [x.item.id, x.item]));
+    return { items: items.map(i => by.get(i.id) || i).concat(fresh.map(x => x.item)), names };
 }
 function usedSamples(draft, items) {
     const c = R.unpackSampler(draft.recs[0].payload), out = [], by = new Map();
@@ -200,6 +238,6 @@ function numberForMissing(items, draft, side, num) {
     return n >= 0 ? n : num;
 }
 
-ED.slotops = { refs, uses, remap, samplesOn, sampleNamed, newInstrument, pointTo, replaceSample, addInstruments, usedSamples, equalSample,
+ED.slotops = { refs, uses, remap, samplesOn, sampleNamed, newInstrument, pointTo, replaceSample, addInstruments, importInstruments, usedSamples, equalSample,
     bringSamples, numberForMissing };
 })(globalThis.ED = globalThis.ED || {});

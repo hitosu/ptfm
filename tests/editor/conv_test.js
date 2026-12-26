@@ -53,6 +53,67 @@ const R = ED.rec, K = R.KIND;
     const ds = dropped.items[0];
     check(dropped.items.length === 1 && ds.kind === K.SAMPLE && !ds.owner && ds.sound && ds.sound.rate === rate && ED.model.sampleEntry(ds, dropped.items).rate === 8000,
         "a sound dropped on the TABLE: a sample alone at the rate proposed, its own audio kept beside it (" + dropped.what + ")");
+    /* ---- a WAV's own loop and note (its smpl chunk), and the sampler IMPORTED ---- */
+    const smplOf = (start, last, type, note, frac) => {
+        const b = new Uint8Array(68), v = new DataView(b.buffer);
+        for (let i = 0; i < 4; i++) b[i] = "smpl".charCodeAt(i);
+        v.setUint32(4, 60, true); v.setUint32(20, note, true); v.setUint32(24, frac, true); v.setUint32(36, last == null ? 0 : 1, true);
+        v.setUint32(48, type, true); v.setUint32(52, start, true); v.setUint32(56, last || 0, true);
+        return b;
+    };
+    const cat = (...p) => { const o = new Uint8Array(p.reduce((s, x) => s + x.length, 0)); let at = 0; for (const x of p) { o.set(x, at); at += x.length; } return o; };
+    const after = await ED.conv.decodeSound("x.wav", cat(wav, smplOf(1000, 1999, 1, 69, 0)));
+    const ahead = await ED.conv.decodeSound("x.wav", cat(wav.subarray(0, 36), smplOf(1000, 1999, 1, 69, 0), wav.subarray(36)));
+    for (const [q, w] of [[after, "after"], [ahead, "before"]])
+        check(q.length === n && q.loop && q.loop.start === 1000 && q.loop.end === 2000 && q.loop.pingPong && q.note === 69 && q.tune === 128, "a smpl chunk " + w + " the audio: the loop (its last frame played), PING-PONG, the note");
+    const fine = async f => { const q = await ED.conv.decodeSound("x.wav", cat(wav, smplOf(0, null, 0, 60, f))); return [q.note, q.tune, !!q.loop].join(); };
+    check(await fine(0x40000000) === "60,96,false" && await fine(0xC0000000) === "61,160,false", "a sound a quarter up is tuned a quarter down; three quarters up, the next note and a quarter up");
+    const none = async (a, b) => !(await ED.conv.decodeSound("x.wav", cat(wav, smplOf(a, b, 0, 60, 0)))).loop;
+    check(await none(500, 500) && await none(n + 5, n + 50) && (await ED.conv.decodeSound("x.wav", cat(wav, smplOf(10, n + 50, 0, 60, 0)))).loop.end === n, "a loop of no length or past the sound is none; one ending past it ends with it");
+    check((await ED.conv.decodeSound("x.wav", cat(wav, smplOf(1, 9, 0, 60, 0).subarray(0, 30)))).length === n, "a smpl chunk cut short: the sound read all the same");
+    /* a short loop keeps its pitch: 50 frames at 22,050 Hz are 18.1 at 8 kHz (13 cents off as 18), 25 at 11,025 */
+    const short = await ED.conv.decodeSound("x.wav", cat(wav, smplOf(100, 149, 0, 60, 0)));
+    check(ED.conv.importRate(short) === 11025 && ED.conv.importRate(after) === 8000 && ED.conv.importRate(snd) === 8000, "a short loop raises the rate till its length is whole (" + ED.conv.importRate(short) + "), a long one does not");
+    const sp = ED.conv.playOf(short, 11025, n / 2);
+    check(sp.loop === 1 && sp.loop_start === 50 && sp.loop_end === 75 && sp.base_note === 60, "its loop in the sample's frames: " + JSON.stringify(sp));
+    check((await ED.conv.decodeSound("x.wav", cat(wav, smplOf(0, null, 0, 0, 0)))).note === undefined, "a note of 0 is one not set");
+    /* a steady tone looped to its last frame: made at a lower rate, the seam is as smooth as the tone */
+    {
+        const x = Float32Array.from({ length: 44100 }, (_, i) => 0.8 * Math.sin(2 * Math.PI * i / 100 + 0.7));
+        const s = ED.conv.soundToSample({ rate: 44100, channels: 1, length: 44100, ch: [x], bits: 16 }, { start: 0, end: 44100, chan: "mix", rate: 8000, bits: 16, name: "TONE" });
+        const y = R.ptrDecode(s.audio).samples;
+        let worst = 0;
+        for (let i = 0; i < y.length; i++) worst = Math.max(worst, Math.abs(y[i] / 32768 - 0.8 * Math.sin(2 * Math.PI * i * 44100 / 8000 / 100 + 0.7)));
+        check(y.length === 8000 && worst < 0.005, "a tone's ends keep their level at a lower rate, so its loop does not click (" + worst.toFixed(4) + ")");
+    }
+    const whole = ED.conv.playOf({ rate: 22050, loop: { start: 0, end: n } }, 8000, 8000);
+    check(whole.loop_start === 0 && whole.loop_end === 8000, "a loop over the whole sound stays inside the sample");
+    const dl = await ED.drops.convert("loop.wav", cat(wav, smplOf(100, 149, 0, 57, 0)));
+    check(dl.items.length === 1 && dl.insts.length === 1 && dl.insts[0].play.loop === 1 && ED.model.sampleEntry(dl.items[0], dl.items).rate === 11025, "dropped: a sample alone, its instrument's values beside it");
+    {
+        const O = ED.slotops, M = ED.model, insts = L => L.filter(i => i.kind === K.SAMPLER).map(i => R.unpackSampler(i.recs[0].payload));
+        const one = () => { const it = Object.assign({}, dl.items[0], { id: M.newId() }); return { item: it, play: dl.insts[0].play }; };
+        const some = k => Array.from({ length: k }, one), put = (L, l) => O.importInstruments(L.concat(l.map(x => x.item)), l);
+        const l1 = some(3), r1 = put([], l1), c1 = insts(r1.items);
+        check(c1.length === 1 && c1[0].name === "IMPORTED" && c1[0].instruments.length === 3 && r1.names.join() === "IMPORTED", "no IMPORTED there: made, an instrument a sample");
+        const i0 = c1[0].instruments[0], e0 = M.sampleEntry(l1[0].item, r1.items);
+        check(i0.start === 0 && i0.end === e0.length && i0.loop === 1 && i0.loop_start === 50 && i0.loop_end === 75 && i0.base_note === 57, "it plays the sample whole, with the loop and the note");
+        const cart1 = r1.items.find(i => i.kind === K.SAMPLER);
+        check(c1[0].instruments.every((s, k) => cart1.link[M.lk("m", s.sample)] === l1[k].item.id), "each names its own sample");
+        const r2 = put(r1.items, some(63)), c2 = insts(r2.items);
+        check(c2.map(c => c.name + ":" + c.instruments.filter(Boolean).length).join() === "IMPORTED:64,IMPORTED 1:2" && r2.names.join() === "IMPORTED,IMPORTED 1", "64 in IMPORTED, the rest in IMPORTED 1");
+        check(!M.usersAll(r2.items, [l1[1].item.id]).ids.length && M.instrumentsNaming(r2.items, [l1[1].item.id], true).instruments === 1, "DELETE of its sample takes the instrument, never IMPORTED");
+        const gone = M.remove({ L: r2.items, R: [], base: [] }, "L", [l1[1].item.id], false).st.L;
+        check(!insts(gone)[0].instruments[1] && insts(gone)[0].instruments.filter(Boolean).length === 63, "a sample removed: its instrument too");
+        const r3 = put(gone, some(1));
+        check(insts(r3.items)[0].instruments.filter(Boolean).length === 64 && r3.names.join() === "IMPORTED", "the place it left is filled first");
+        /* a pattern still naming the emptied place: a new sound never takes it */
+        const p = { tracks: 1, rows: 16, step: 1, cells: new Map([["0,0", { note: 60, ins: 1, vol: -1, cmds: [] }]]) };
+        const pat = { id: M.newId(), side: "L", kind: K.PATTERN, num: null, orig: null, src: "X", link: { [M.lk("c", 0)]: cart1.id },
+            recs: R.packPattern(p).map((payload, sub) => ({ sub, ver: R.VERSION[K.PATTERN], payload })) };
+        const r4 = put(gone.concat([pat]), some(1));
+        check(!insts(r4.items)[0].instruments[1] && r4.names.join() === "IMPORTED 1", "a place a pattern names stays empty");
+    }
     const au = R.ptrDecode(made.audio);
     let peak = 0;
     for (const v of au.samples) peak = Math.max(peak, Math.abs(v));

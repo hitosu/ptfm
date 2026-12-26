@@ -295,13 +295,13 @@ const key = r => r.kind + "." + r.num + "." + r.sub;
         "its instruments in the sampler become empty slots (the slots kept), the sampler stays");
     check(namedBy.every(i => dp.st.R.some(x => x.id === i.id)), "every sampler naming it stays");
     check(M.usersAll(R0, [rSong.id]).ids.length === 0, "a song nothing uses: nothing goes with it");
-    /* on the TABLE, whose items have no numbers, a sample's DELETE takes what uses it as before: the samplers, and what uses those */
+    /* on the TABLE the same rule: the instruments go, the samplers and what uses those stay */
     {
-        const sL = L0.find(i => i.id === L0.find(c => c.kind === K.SAMPLER && Object.keys(c.link).length).link[M.lk("m", M.refs(L0.find(c => c.kind === K.SAMPLER && Object.keys(c.link).length))[0].num)]);
-        const us = M.usersAll(L0, [sL.id]);
-        check(M.blockers(L0, [sL.id]).length > 0 && us.ids.some(id => L0.find(i => i.id === id).kind === K.SAMPLER) && M.blockers(L0, [sL.id].concat(us.ids)).length === 0 &&
-            M.instrumentsNaming(L0, [sL.id], false).instruments === 0,
-            "on the TABLE a sample's DELETE takes its samplers and what uses those, to the end (" + us.ids.map(id => M.oneOf(L0.find(i => i.id === id))).join(", ") + ")");
+        const cL = L0.find(c => c.kind === K.SAMPLER && Object.keys(c.link).length), sL = L0.find(i => i.id === cL.link[M.lk("m", M.refs(cL)[0].num)]);
+        const nL = M.instrumentsNaming(L0, [sL.id], true), dL = M.remove({ L: L0, R: [], base: [] }, "L", [sL.id], true).st.L;
+        const full = L => R.unpackSampler(L.find(i => i.id === cL.id).recs[0].payload).instruments.filter(Boolean).length;
+        check(M.usersAll(L0, [sL.id]).ids.length === 0 && nL.instruments >= 1 && nL.samplers.includes(cL.id) && dL.length === L0.length - 1 && full(dL) < full(L0),
+            "on the TABLE a sample's DELETE takes its instruments alone (" + nL.instruments + "), every other item staying");
     }
     /* a sampler alone: its samples stay unless ALSO WHAT ONLY IT USES; shared samples go only when no other sampler names them */
     const ds = M.remove(st, "R", [smpl.id], false);

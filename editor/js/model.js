@@ -945,23 +945,21 @@ function blockers(items, ids) {
     for (const id of sel) {
         if (m.get(id) && m.get(id).builtin) continue;   /* (a changed built-in: what uses it plays the firmware's own then) */
         /* (a FAVORITES cartridge never goes along: its favourites keep naming what goes, MISSING) */
-        /* (on the FM-1 panel a sample's users, the samplers, never stand in its way: DELETE takes the instruments naming it,
-         * not the sampler. On the TABLE, whose items have no numbers, they do, as before: DELETE takes the sampler and
-         * what uses that, to the end) */
-        const smp = m.get(id) && m.get(id).kind === K.SAMPLE && m.get(id).side === "R";
+        /* (a sample's users, the samplers, never stand in its way, on either panel: DELETE takes the instruments naming it,
+         * not the sampler) */
+        const smp = m.get(id) && m.get(id).kind === K.SAMPLE;
         for (const u of us.get(id) || []) if (!sel.has(u) && !(m.get(u) && m.get(u).kind === K.FAVORITES) && !(smp && m.get(u) && m.get(u).kind === K.SAMPLER)) out.push([u, id]);
     }
     return out;
 }
-/* the instruments the samples among the set name, in the samplers outside it: DELETE of a sample on the FM-1 panel takes
- * them too (the page's question says how many; on the TABLE the samplers go instead) -> { instruments, samplers:
- * [sampler id], names: [instrument names] } */
+/* the instruments the samples among the set name, in the samplers outside it: DELETE of a sample takes them too (the
+ * page's question says how many) -> { instruments, samplers: [sampler id], names: [instrument names] } */
 function instrumentsNaming(items, ids, also) {
     const m = byIdMap(items), gone = deleteSet(items, ids);
     if (also) for (const x of exclusive(items, ids)) gone.add(x);
     const out = { instruments: 0, samplers: [], names: [] };
     for (const it of items) {
-        if (it.kind !== K.SAMPLER || it.dim || gone.has(it.id) || it.side !== "R") continue;
+        if (it.kind !== K.SAMPLER || it.dim || gone.has(it.id)) continue;
         let any = false;
         for (const f of refs(it)) if (f.sp === "m" && gone.has(it.link[lk(f.sp, f.num)]) && m.get(it.link[lk(f.sp, f.num)]).kind === K.SAMPLE) {
             any = true; out.instruments++;

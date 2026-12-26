@@ -4,7 +4,9 @@
  * depth (PCM 8, 16, 24, 32 bits, float 32), anything else the browser decodes (FLAC at the rate its header says, the
  * rest at 44.1 kHz); the part kept, mono or a side, resampled to the rate picked (a windowed sinc, the cutoff at the
  * lower rate's band), rounded to 8 or 16 bits, coded in PTR.
- *   decodeSound(name, bytes) -> { rate, channels, bits, length, ch: [Float32Array] }
+ *   decodeSound(name, bytes) -> { rate, channels, bits, length, ch: [Float32Array], and from a WAV's smpl chunk what it has:
+ *     loop: { start, end (exclusive), pingPong }, note, tune (as an instrument's BASE NOTE and TUNE) }
+ *   importRate(snd) -> the rate a dropped sound is taken at; playOf(snd, rate, length) -> what its instrument takes from it
  *   suggestRate(snd), guessNote(snd), trim(snd), drawWave(canvas, snd, start, end), audition(snd, start, end)
  *   soundToSample(snd, { start, end, chan ("mix", "l", "r"), rate, bits, name }) -> { audio (PTR), entry } */
 (function (ED) {
@@ -12,16 +14,34 @@
 const R = ED.rec, K = R.KIND, U = ED.util;
 ED.conv = ED.conv || {};
 
+/* a WAV's smpl chunk at o (len bytes): its first loop (its end is the last frame played there, one past it here; a
+ * backward loop taken as a forward one), and the note the sound was recorded at with its fraction up */
+function readSmpl(dv, o, len, frames) {
+    const out = {};
+    if (len < 36 || o + 36 > dv.byteLength) return out;
+    const unity = dv.getUint32(o + 12, true), frac = dv.getUint32(o + 16, true) / 4294967296;
+    if (unity >= 1 && unity <= 127) {               /* (0: not set; a fraction past a half: the next note, tuned down to it) */
+        const up = frac > 0.5 && unity < 127 ? 1 : 0;
+        out.note = unity + up;
+        out.tune = Math.max(0, Math.min(255, 128 + Math.round((up - frac) * 128)));
+    }
+    if (dv.getUint32(o + 28, true) >= 1 && len >= 60 && o + 60 <= dv.byteLength) {
+        const start = dv.getUint32(o + 44, true), end = Math.min(frames, dv.getUint32(o + 48, true) + 1);
+        if (end > start + 1) out.loop = { start, end, pingPong: dv.getUint32(o + 40, true) === 1 };
+    }
+    return out;
+}
 function readWav(b) {
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     const tag = o => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
     if (tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
-    let o = 12, fmt = null, data = null;
+    let o = 12, fmt = null, data = null, smpl = null;
     while (o + 8 <= b.length) {
         const id = tag(o), len = dv.getUint32(o + 4, true);
-        if (id === "fmt ") fmt = { format: dv.getUint16(o + 8, true), channels: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), bits: dv.getUint16(o + 22, true) };
+        if (id === "fmt " && !fmt && o + 24 <= b.length) fmt = { format: dv.getUint16(o + 8, true), channels: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), bits: dv.getUint16(o + 22, true) };
         if (fmt && fmt.format === 0xFFFE && len >= 26) fmt.format = dv.getUint16(o + 32, true);   /* WAVE_FORMAT_EXTENSIBLE: its sub-format */
-        if (id === "data") { data = { at: o + 8, len: Math.min(len, b.length - o - 8) }; break; }
+        if (id === "data" && !data) data = { at: o + 8, len: Math.min(len, b.length - o - 8) };
+        if (id === "smpl" && !smpl) smpl = { at: o + 8, len };      /* (before the audio or after it) */
         o += 8 + len + (len & 1);
     }
     if (!fmt || !data || !(fmt.format === 1 || fmt.format === 3)) return null;
@@ -37,7 +57,8 @@ function readWav(b) {
         else v = dv.getInt32(p, true) / 2147483648;
         ch[c][i] = v;
     }
-    return { rate: fmt.rate, channels: fmt.channels, bits: fmt.format === 3 ? 32 : fmt.bits, length: frames, ch };
+    return Object.assign({ rate: fmt.rate, channels: fmt.channels, bits: fmt.format === 3 ? 32 : fmt.bits, length: frames, ch },
+        smpl ? readSmpl(dv, smpl.at, smpl.len, frames) : {});
 }
 function flacRate(b) {                              /* STREAMINFO's sample rate and depth */
     if (String.fromCharCode(b[0], b[1], b[2], b[3]) !== "fLaC") return null;
@@ -108,6 +129,31 @@ ED.conv.suggestRate = function (snd) {
     const f = ED.conv.highest(snd);
     for (const r of RATES) if (r >= f * 2.1 && r <= snd.rate) return r;
     return snd.rate;
+};
+/* the rate a dropped sound is taken at: the proposed one; with a loop, the lowest from there on whose whole samples keep
+ * the loop's length, and so its pitch, within 2 cents (a loop of a few waves is a note of its own), else the sound's */
+ED.conv.importRate = function (snd) {
+    const low = ED.conv.suggestRate(snd);
+    if (!snd.loop) return low;
+    const n = snd.loop.end - snd.loop.start;
+    for (const r of RATES) {
+        if (r < low || r >= snd.rate) continue;
+        const x = n * r / snd.rate, whole = Math.round(x);
+        if (whole > 1 && Math.abs(1200 * Math.log2(whole / x)) <= 2) return r;
+    }
+    return snd.rate;
+};
+/* what an instrument of its own takes from the sound, made a sample of `length` at `rate`: the loop (its length rounded
+ * whole, then its start), BASE NOTE and TUNE; {} when the file says none */
+ED.conv.playOf = function (snd, rate, length) {
+    const out = {};
+    if (snd.note != null) { out.base_note = snd.note; out.tune = snd.tune; }
+    if (snd.loop) {
+        const k = rate / snd.rate, n = Math.min(length, Math.round((snd.loop.end - snd.loop.start) * k));
+        const start = Math.max(0, Math.min(length - n, Math.round(snd.loop.start * k)));
+        if (n > 1) Object.assign(out, { loop: snd.loop.pingPong ? 2 : 1, loop_start: start, loop_end: start + n });
+    }
+    return out;
 };
 /* its pitch, by autocorrelation on a steady part: a MIDI note, or null when it has none clear */
 ED.conv.guessNote = function (snd) {
@@ -198,8 +244,12 @@ ED.conv.audition = function (snd, start, end, label) {
 };
 
 /* ---- resampling: a Lanczos (a = 8) windowed sinc, its cutoff at the lower of the two rates' band ---- */
-function resample(x, from, to) {
+/* on: past an end the sound goes on turned about its last value there (a loop up to the end meets its start with no
+ * click), else there is silence */
+function resample(x, from, to, on) {
     if (from === to) return x;
+    const L = x.length;
+    const past = k => k < 0 ? 2 * x[0] - x[Math.min(L - 1, -k)] : 2 * x[L - 1] - x[Math.max(0, 2 * (L - 1) - k)];
     const ratio = to / from, n = Math.max(1, Math.floor(x.length * ratio)), out = new Float32Array(n);
     const fc = Math.min(1, ratio), A = 8, half = Math.ceil(A / fc);
     const sinc = t => t === 0 ? 1 : Math.sin(Math.PI * t) / (Math.PI * t);
@@ -211,7 +261,8 @@ function resample(x, from, to) {
             if (Math.abs(t) >= A) continue;
             const w = sinc(t) * sinc(t / A);
             wsum += w;
-            if (k >= 0 && k < x.length) s += x[k] * w;
+            if (k >= 0 && k < L) s += x[k] * w;
+            else if (on) s += past(k) * w;
         }
         out[i] = wsum ? s / wsum : 0;
     }
@@ -248,7 +299,7 @@ function tooLong(frames) {
 ED.conv.soundToSample = function (snd, s) {
     const frames = ED.conv.framesAt(s.end - s.start, snd.rate, s.rate);
     if (frames > ED.conv.MAX_FRAMES) throw tooLong(frames);     /* (known before the work: a long sound is not converted) */
-    let x = resample(mono(snd, s.chan, s.start, s.end), snd.rate, s.rate);
+    let x = resample(mono(snd, s.chan, s.start, s.end), snd.rate, s.rate, true);
     if (s.soften) x = soften(Float32Array.from(x), s.soften);     /* (a copy: x may be the sound's own channel) */
     if (s.gain) { const g = Math.pow(10, s.gain / 20); x = x.map(v => v * g); }
     const q = ED.conv.quantize(x, s.bits);

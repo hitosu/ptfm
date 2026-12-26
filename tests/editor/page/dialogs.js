@@ -15,17 +15,22 @@ module.exports = async api => {
         /SONG A0 PUNCH IN USES PATTERN A6/.test(d) && /DELETE ALL \| CANCEL$/.test(d), "dialogs: a used pattern, its song named, DELETE ALL: " + d);
     await shot("01-used");
     await api.button("CANCEL");
-    /* a sample an instrument plays, on the TABLE: its sampler, the patterns that play it, the songs that play those */
+    /* a sample an instrument plays, on the TABLE: its instruments counted, the sampler staying */
+    await evaluate(`(() => { const L = ED.app.st.L, s = L.find(x => x.kind === 0x11 && ED.model.instrumentsNaming(L, [x.id], false).instruments); ED.files.askDelete("L", [s.id]); return 1; })()`);
+    d = await api.dialog();
+    check(!/AND WHAT USES IT/.test(d) && /\d+ INSTRUMENTS? IN \d+ SAMPLERS? USES? IT AND (IS|ARE) DELETED TOO/.test(d) && /DELETE \| CANCEL$/.test(d), "dialogs: a played sample on the TABLE: its instruments go, no sampler: " + d);
+    await api.button("CANCEL");
+    /* a sampler on the TABLE: the patterns that play it, the songs that play those */
     const chain = await evaluate(`(() => {
-        const L = ED.app.st.L, s = L.find(x => x.kind === 0x11 && ED.model.usersAll(L, [x.id]).ids.length >= 3);
+        const L = ED.app.st.L, s = L.find(x => x.kind === 0x04 && ED.model.usersAll(L, [x.id]).ids.length >= 3);
         if (!s) return null;
         const us = ED.model.usersAll(L, [s.id]);
         ED.files.askDelete("L", [s.id]);
         return { id: s.id, users: us.ids, kinds: [...new Set(us.ids.map(id => L.find(i => i.id === id).kind))].sort((a, b) => a - b) };
     })()`);
     d = await api.dialog();
-    check(chain && chain.kinds.includes(0x04) && chain.kinds.includes(0x20) && chain.kinds.includes(0x21) &&
-        /AND WHAT USES IT\?/.test(d) && /\d+ SONGS/.test(d), "dialogs: a played sample: its sampler, patterns and songs in one dialog: " + d.slice(0, 200));
+    check(chain && chain.kinds.includes(0x20) && chain.kinds.includes(0x21) &&
+        /AND WHAT USES IT\?/.test(d) && /\d+ SONGS/.test(d), "dialogs: a played sampler: its patterns and songs in one dialog: " + d.slice(0, 200));
     await shot("02-chain");
     await api.button("DELETE ALL");
     const left = await evaluate(`${JSON.stringify(chain ? [chain.id].concat(chain.users) : [])}.filter(id => ED.app.st.L.some(i => i.id === id)).length`);

@@ -3,11 +3,13 @@
 /* Drops and conversions (specs/editor.md): files dropped on the TABLE, or picked with + ADD FILES, become its items, all
  * of each file: disks as they are, MOD / S3M / XM through IBXM's loaders, MIDI files, DX7 .syx, Juno-106 banks (.syx,
  * .106, .pat), sounds (a sample at the lowest rate that loses nothing heard, 8 bits, the file's own audio kept beside it;
- * one that looks like a Juno's tape asked about: CARTRIDGE or SAMPLE). The status line says what each made and what
+ * one that looks like a Juno's tape asked about: CARTRIDGE or SAMPLE; once a drop, whether to make an instrument for each
+ * in the sampler IMPORTED, with a WAV's own loop and note). The status line says what each made and what
  * could not be kept; tapes that did not read as cartridges are listed in a dialog once the rest are in.
- *   ED.drops.add(files) (the page); ED.drops.convert(name, bytes, { ask }) -> Promise<{ items, what, warnings }> (no
+ *   ED.drops.add(files) (the page); ED.drops.convert(name, bytes, { ask }) -> Promise<{ items, what, warnings, insts }> (no
  *   DOM; ask(name, machine) -> Promise<"CARTRIDGE" | "SAMPLE"> for a tape, SAMPLE when not given; a tape answered
- *   CARTRIDGE that does not read throws an error marked `tape`) */
+ *   CARTRIDGE that does not read throws an error marked `tape`; insts: a sound's [{ item, play }],
+ *   ED.slotops.importInstruments' list) */
 (function (ED) {
 "use strict";
 const M = ED.model, C = () => ED.conv;
@@ -79,12 +81,14 @@ async function sound(name, bytes, src, o) {
         if (!tape.ok) { const err = new Error("NOT READ: " + C().juno.tapeWhy(tape)); err.tape = true; throw err; }
         return fromRecs(C().juno.tapeRecs(tape, src.replace(/\.[^.]*$/, "")), src);
     }
-    const rate = C().suggestRate(snd);
+    const rate = C().importRate(snd);
     const base = String(name).replace(/\.[^.]*$/, "");
     const it = ED.cutting.sampleOf(snd, { chan: "mix", rate, bits: 8 }, base, src, true);
     it.side = "L";
     const what = "A SAMPLE, " + (rate / 1000).toFixed(1) + " KHZ, 8 BITS" + (M.isLong(it) ? ", " + M.longText(it) : "");
-    return { items: [it], what, warnings: [] };
+    /* (one TOO LONG no instrument may name) */
+    const insts = M.isLong(it) ? [] : [{ item: it, play: C().playOf(snd, rate, M.sampleEntry(it, [it]).length) }];
+    return { items: [it], what, warnings: [], insts };
 }
 
 /* a dialog of the page's own (the recorder, a question, another drop's) waited out before one of a drop opens: one
@@ -112,6 +116,20 @@ function asker(several) {
     };
 }
 
+/* once a drop, when it brought sounds: an instrument for each? -> Promise<boolean> (Esc: SAMPLES ONLY) */
+async function wantsInstruments(insts) {
+    await dialogFree();
+    const U = ED.ui, h = U.h, n = insts.length, loops = insts.filter(x => x.play.loop).length;
+    return new Promise(done => U.dialog({ title: n > 1 ? "MAKE AN INSTRUMENT FOR EACH OF THE " + n + " SAMPLES?" : "MAKE AN INSTRUMENT FOR THE SAMPLE?",
+        body: h("div", null,
+            h("p", null, "IN THE SAMPLER IMPORTED ON THE TABLE, TO COPY INTO YOUR OWN SAMPLERS" +
+                (loops ? n > 1 ? ". " + loops + " OF THEM WITH THE FILE'S LOOP." : ", WITH THE FILE'S LOOP." : ".")),
+            h("p", { class: "dim" }, "IT PLAYS THE WHOLE SAMPLE, SO OPTIMIZE KEEPS THE WHOLE LENGTH.")),
+        buttons: [{ label: n > 1 ? "MAKE INSTRUMENTS" : "MAKE AN INSTRUMENT", cls: "primary", onClick: () => done(true) },
+            { label: n > 1 ? "SAMPLES ONLY" : "SAMPLE ONLY", onClick: () => done(false) }],
+        onCancel: () => done(false) }));
+}
+
 /* the page: drops one after another (a drop's questions wait for the one before), each file in turn, all of a drop's
  * one step to UNDO; tapes that did not read listed in a dialog after */
 let queue = Promise.resolve();
@@ -123,20 +141,28 @@ async function addNow(files) {
     const U = ED.ui, app = ED.app, h = U.h;
     const said = [], bad = [], tapes = [];
     const ask = asker(files.filter(f => SOUND.includes(ext(f.name))).length > 1);
-    let n = 0, all = [];
+    let n = 0, all = [], insts = [];
     for (const f of files) {
         n++;
         U.busy("ADDING " + f.name.toUpperCase(), n / files.length);
         try {
             const r = await convert(f.name, new Uint8Array(await f.arrayBuffer()), { ask });
             all = all.concat(r.items);
+            insts = insts.concat(r.insts || []);
             said.push(f.name.toUpperCase() + ": " + r.what + (r.warnings.length ? " (" + r.warnings.slice(0, 3).join("; ") + (r.warnings.length > 3 ? "; …" : "") + ")" : ""));
         } catch (e) {
             (e && e.tape ? tapes : bad).push(f.name.toUpperCase() + ": " + String(e && e.message || e).toUpperCase());
         }
     }
     if (all.length) {
-        const st = Object.assign({}, app.st, { L: app.st.L.concat(all) });
+        const make = insts.length > 0 && await wantsInstruments(insts);
+        let L = app.st.L.concat(all);
+        if (make) {
+            const r = ED.slotops.importInstruments(L, insts);
+            L = r.items;
+            said.push((insts.length > 1 ? insts.length + " INSTRUMENTS" : "1 INSTRUMENT") + " IN " + r.names.join(", "));
+        }
+        const st = Object.assign({}, app.st, { L });
         app.commit(st, "ADDED " + said.join(" · ") + (bad.length ? " · NOT READ: " + bad.join(" · ") : ""), { ok: !bad.length,
             select: { side: "L", ids: all.filter(i => !i.owner).map(i => i.id) } });
     } else U.status(bad.length ? "NOT READ: " + bad.join(" · ") : "NOTHING ADDED", { err: !!bad.length });

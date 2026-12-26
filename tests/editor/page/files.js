@@ -7,6 +7,9 @@ module.exports = async api => {
     await api.fresh();
     await shot("01-empty");
     await api.drop([api.file("dist/firmware/demo.ptfmdsk"), api.sound()]);
+    check(/MAKE AN INSTRUMENT FOR THE SAMPLE\?/.test(await until("(() => { const d = document.querySelector('#dlg'); return d && !d.hidden && d.innerText; })()", 30) || ""),
+        "files: a sound dropped: an instrument for it? asked");
+    await api.button("SAMPLE ONLY");
     const n = await until("ED.app.st.L.length > 100 && ED.app.st.L.some(i => i.kind === 0x11 && i.sound) && ED.app.st.L.length", 30);
     const st = await api.status();
     check(n === 122 && /ADDED DEMO\.PTFMDSK: 5 SAMPLERS, 1 CARTRIDGE, 18 SONGS, 64 PATTERNS, 33 SAMPLES/.test(st) && /SINE\.WAV/.test(st),

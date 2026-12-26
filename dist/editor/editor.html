@@ -4296,23 +4296,21 @@ function blockers(items, ids) {
     for (const id of sel) {
         if (m.get(id) && m.get(id).builtin) continue;   /* (a changed built-in: what uses it plays the firmware's own then) */
         /* (a FAVORITES cartridge never goes along: its favourites keep naming what goes, MISSING) */
-        /* (on the FM-1 panel a sample's users, the samplers, never stand in its way: DELETE takes the instruments naming it,
-         * not the sampler. On the TABLE, whose items have no numbers, they do, as before: DELETE takes the sampler and
-         * what uses that, to the end) */
-        const smp = m.get(id) && m.get(id).kind === K.SAMPLE && m.get(id).side === "R";
+        /* (a sample's users, the samplers, never stand in its way, on either panel: DELETE takes the instruments naming it,
+         * not the sampler) */
+        const smp = m.get(id) && m.get(id).kind === K.SAMPLE;
         for (const u of us.get(id) || []) if (!sel.has(u) && !(m.get(u) && m.get(u).kind === K.FAVORITES) && !(smp && m.get(u) && m.get(u).kind === K.SAMPLER)) out.push([u, id]);
     }
     return out;
 }
-/* the instruments the samples among the set name, in the samplers outside it: DELETE of a sample on the FM-1 panel takes
- * them too (the page's question says how many; on the TABLE the samplers go instead) -> { instruments, samplers:
- * [sampler id], names: [instrument names] } */
+/* the instruments the samples among the set name, in the samplers outside it: DELETE of a sample takes them too (the
+ * page's question says how many) -> { instruments, samplers: [sampler id], names: [instrument names] } */
 function instrumentsNaming(items, ids, also) {
     const m = byIdMap(items), gone = deleteSet(items, ids);
     if (also) for (const x of exclusive(items, ids)) gone.add(x);
     const out = { instruments: 0, samplers: [], names: [] };
     for (const it of items) {
-        if (it.kind !== K.SAMPLER || it.dim || gone.has(it.id) || it.side !== "R") continue;
+        if (it.kind !== K.SAMPLER || it.dim || gone.has(it.id)) continue;
         let any = false;
         for (const f of refs(it)) if (f.sp === "m" && gone.has(it.link[lk(f.sp, f.num)]) && m.get(it.link[lk(f.sp, f.num)]).kind === K.SAMPLE) {
             any = true; out.instruments++;
@@ -6840,7 +6838,9 @@ ED.juno60 = { convert };
  * depth (PCM 8, 16, 24, 32 bits, float 32), anything else the browser decodes (FLAC at the rate its header says, the
  * rest at 44.1 kHz); the part kept, mono or a side, resampled to the rate picked (a windowed sinc, the cutoff at the
  * lower rate's band), rounded to 8 or 16 bits, coded in PTR.
- *   decodeSound(name, bytes) -> { rate, channels, bits, length, ch: [Float32Array] }
+ *   decodeSound(name, bytes) -> { rate, channels, bits, length, ch: [Float32Array], and from a WAV's smpl chunk what it has:
+ *     loop: { start, end (exclusive), pingPong }, note, tune (as an instrument's BASE NOTE and TUNE) }
+ *   importRate(snd) -> the rate a dropped sound is taken at; playOf(snd, rate, length) -> what its instrument takes from it
  *   suggestRate(snd), guessNote(snd), trim(snd), drawWave(canvas, snd, start, end), audition(snd, start, end)
  *   soundToSample(snd, { start, end, chan ("mix", "l", "r"), rate, bits, name }) -> { audio (PTR), entry } */
 (function (ED) {
@@ -6848,16 +6848,34 @@ ED.juno60 = { convert };
 const R = ED.rec, K = R.KIND, U = ED.util;
 ED.conv = ED.conv || {};
 
+/* a WAV's smpl chunk at o (len bytes): its first loop (its end is the last frame played there, one past it here; a
+ * backward loop taken as a forward one), and the note the sound was recorded at with its fraction up */
+function readSmpl(dv, o, len, frames) {
+    const out = {};
+    if (len < 36 || o + 36 > dv.byteLength) return out;
+    const unity = dv.getUint32(o + 12, true), frac = dv.getUint32(o + 16, true) / 4294967296;
+    if (unity >= 1 && unity <= 127) {               /* (0: not set; a fraction past a half: the next note, tuned down to it) */
+        const up = frac > 0.5 && unity < 127 ? 1 : 0;
+        out.note = unity + up;
+        out.tune = Math.max(0, Math.min(255, 128 + Math.round((up - frac) * 128)));
+    }
+    if (dv.getUint32(o + 28, true) >= 1 && len >= 60 && o + 60 <= dv.byteLength) {
+        const start = dv.getUint32(o + 44, true), end = Math.min(frames, dv.getUint32(o + 48, true) + 1);
+        if (end > start + 1) out.loop = { start, end, pingPong: dv.getUint32(o + 40, true) === 1 };
+    }
+    return out;
+}
 function readWav(b) {
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     const tag = o => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
     if (tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
-    let o = 12, fmt = null, data = null;
+    let o = 12, fmt = null, data = null, smpl = null;
     while (o + 8 <= b.length) {
         const id = tag(o), len = dv.getUint32(o + 4, true);
-        if (id === "fmt ") fmt = { format: dv.getUint16(o + 8, true), channels: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), bits: dv.getUint16(o + 22, true) };
+        if (id === "fmt " && !fmt && o + 24 <= b.length) fmt = { format: dv.getUint16(o + 8, true), channels: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), bits: dv.getUint16(o + 22, true) };
         if (fmt && fmt.format === 0xFFFE && len >= 26) fmt.format = dv.getUint16(o + 32, true);   /* WAVE_FORMAT_EXTENSIBLE: its sub-format */
-        if (id === "data") { data = { at: o + 8, len: Math.min(len, b.length - o - 8) }; break; }
+        if (id === "data" && !data) data = { at: o + 8, len: Math.min(len, b.length - o - 8) };
+        if (id === "smpl" && !smpl) smpl = { at: o + 8, len };      /* (before the audio or after it) */
         o += 8 + len + (len & 1);
     }
     if (!fmt || !data || !(fmt.format === 1 || fmt.format === 3)) return null;
@@ -6873,7 +6891,8 @@ function readWav(b) {
         else v = dv.getInt32(p, true) / 2147483648;
         ch[c][i] = v;
     }
-    return { rate: fmt.rate, channels: fmt.channels, bits: fmt.format === 3 ? 32 : fmt.bits, length: frames, ch };
+    return Object.assign({ rate: fmt.rate, channels: fmt.channels, bits: fmt.format === 3 ? 32 : fmt.bits, length: frames, ch },
+        smpl ? readSmpl(dv, smpl.at, smpl.len, frames) : {});
 }
 function flacRate(b) {                              /* STREAMINFO's sample rate and depth */
     if (String.fromCharCode(b[0], b[1], b[2], b[3]) !== "fLaC") return null;
@@ -6944,6 +6963,31 @@ ED.conv.suggestRate = function (snd) {
     const f = ED.conv.highest(snd);
     for (const r of RATES) if (r >= f * 2.1 && r <= snd.rate) return r;
     return snd.rate;
+};
+/* the rate a dropped sound is taken at: the proposed one; with a loop, the lowest from there on whose whole samples keep
+ * the loop's length, and so its pitch, within 2 cents (a loop of a few waves is a note of its own), else the sound's */
+ED.conv.importRate = function (snd) {
+    const low = ED.conv.suggestRate(snd);
+    if (!snd.loop) return low;
+    const n = snd.loop.end - snd.loop.start;
+    for (const r of RATES) {
+        if (r < low || r >= snd.rate) continue;
+        const x = n * r / snd.rate, whole = Math.round(x);
+        if (whole > 1 && Math.abs(1200 * Math.log2(whole / x)) <= 2) return r;
+    }
+    return snd.rate;
+};
+/* what an instrument of its own takes from the sound, made a sample of `length` at `rate`: the loop (its length rounded
+ * whole, then its start), BASE NOTE and TUNE; {} when the file says none */
+ED.conv.playOf = function (snd, rate, length) {
+    const out = {};
+    if (snd.note != null) { out.base_note = snd.note; out.tune = snd.tune; }
+    if (snd.loop) {
+        const k = rate / snd.rate, n = Math.min(length, Math.round((snd.loop.end - snd.loop.start) * k));
+        const start = Math.max(0, Math.min(length - n, Math.round(snd.loop.start * k)));
+        if (n > 1) Object.assign(out, { loop: snd.loop.pingPong ? 2 : 1, loop_start: start, loop_end: start + n });
+    }
+    return out;
 };
 /* its pitch, by autocorrelation on a steady part: a MIDI note, or null when it has none clear */
 ED.conv.guessNote = function (snd) {
@@ -7034,8 +7078,12 @@ ED.conv.audition = function (snd, start, end, label) {
 };
 
 /* ---- resampling: a Lanczos (a = 8) windowed sinc, its cutoff at the lower of the two rates' band ---- */
-function resample(x, from, to) {
+/* on: past an end the sound goes on turned about its last value there (a loop up to the end meets its start with no
+ * click), else there is silence */
+function resample(x, from, to, on) {
     if (from === to) return x;
+    const L = x.length;
+    const past = k => k < 0 ? 2 * x[0] - x[Math.min(L - 1, -k)] : 2 * x[L - 1] - x[Math.max(0, 2 * (L - 1) - k)];
     const ratio = to / from, n = Math.max(1, Math.floor(x.length * ratio)), out = new Float32Array(n);
     const fc = Math.min(1, ratio), A = 8, half = Math.ceil(A / fc);
     const sinc = t => t === 0 ? 1 : Math.sin(Math.PI * t) / (Math.PI * t);
@@ -7047,7 +7095,8 @@ function resample(x, from, to) {
             if (Math.abs(t) >= A) continue;
             const w = sinc(t) * sinc(t / A);
             wsum += w;
-            if (k >= 0 && k < x.length) s += x[k] * w;
+            if (k >= 0 && k < L) s += x[k] * w;
+            else if (on) s += past(k) * w;
         }
         out[i] = wsum ? s / wsum : 0;
     }
@@ -7084,7 +7133,7 @@ function tooLong(frames) {
 ED.conv.soundToSample = function (snd, s) {
     const frames = ED.conv.framesAt(s.end - s.start, snd.rate, s.rate);
     if (frames > ED.conv.MAX_FRAMES) throw tooLong(frames);     /* (known before the work: a long sound is not converted) */
-    let x = resample(mono(snd, s.chan, s.start, s.end), snd.rate, s.rate);
+    let x = resample(mono(snd, s.chan, s.start, s.end), snd.rate, s.rate, true);
     if (s.soften) x = soften(Float32Array.from(x), s.soften);     /* (a copy: x may be the sound's own channel) */
     if (s.gain) { const g = Math.pow(10, s.gain / 20); x = x.map(v => v * g); }
     const q = ED.conv.quantize(x, s.bits);
@@ -7594,6 +7643,7 @@ function remap(items, side, cart, map) {
  *     the sample
  *   replaceSample(draft, side, at, sample, items) -> the same, as a new instrument's values with the old name followed
  *   addInstruments(item, side, samples) -> { ok, item, msg }: samples dropped on a sampler get an instrument each
+ *   importInstruments(items, list) -> { items, names }: a drop's sounds, an instrument each in the TABLE's IMPORTED samplers
  *   usedSamples(draft, items) -> [{ num, item (null: missing), slots: [at] }] in the order they are first named
  *   equalSample(items, src) -> the sample of `items` equal to src (its whole record), or null
  *   bringSamples(items, draft, side, srcs, layout) -> { ok, bring, fresh, msg }, numberForMissing(items, draft, side, num):
@@ -7642,6 +7692,43 @@ function addInstruments(item, side, samples) {
     let d = item;
     samples.forEach((s, k) => { d = pointTo(d, side, free[k], newInstrument(s, 0), s); });
     return { ok: true, item: d, at: free.slice(0, samples.length) };
+}
+/* the sounds a drop brought, an instrument each in the TABLE's IMPORTED samplers (specs/editor.md, Drops and conversions):
+ * items: the TABLE with the new samples; list: [{ item (the sample), play (values over a new instrument's: the loop, BASE
+ * NOTE, TUNE) }]. The first empty slot nothing names, of IMPORTED, then IMPORTED 1, 2 ...; none left: the next one made.
+ * -> { items, names: [the samplers that took them] } */
+const IMPORTED = "IMPORTED";
+/* an IMPORTED sampler's place among them, by its name: IMPORTED 0, IMPORTED 1 1 ...; -1 any other item */
+function importedAt(it) {
+    const m = it.kind === K.SAMPLER && !it.dim ? /^IMPORTED(?: ([1-9]\d{0,2}))?$/.exec(R.unpackSampler(it.recs[0].payload).name) : null;
+    return m ? +(m[1] || 0) : -1;
+}
+function importInstruments(items, list) {
+    const names = [];
+    const carts = items.map(item => ({ item, at: importedAt(item) })).filter(x => x.at >= 0).sort((a, b) => a.at - b.at)
+        .map(x => Object.assign(x, { name: x.at ? IMPORTED + " " + x.at : IMPORTED }));
+    const roomIn = x => {
+        const c = R.unpackSampler(x.item.recs[0].payload), named = new Set(refs(items, "L", x.item).map(r => r.slot)), out = [];
+        for (let i = 0; i < 64; i++) if (!c.instruments[i] && !named.has(i)) out.push(i);
+        return out;
+    };
+    for (const x of carts) x.free = roomIn(x);
+    const fresh = [];
+    for (const s of list) {
+        let x = carts.find(y => y.free.length);
+        if (!x) {
+            let at = 0;
+            while (carts.some(y => y.at === at)) at++;
+            const name = at ? IMPORTED + " " + at : IMPORTED;
+            x = { at, name, free: Array.from({ length: 64 }, (_, i) => i), item: { id: M.newId(), side: "L", kind: K.SAMPLER, num: null, orig: null, link: {},
+                src: "ADDED SOUNDS", name, recs: [{ sub: 0, ver: R.VERSION[K.SAMPLER], payload: R.packSampler({ name, instruments: [] }) }] } };
+            carts.push(x); fresh.push(x);
+        }
+        x.item = pointTo(x.item, "L", x.free.shift(), Object.assign(newInstrument(s.item, 0), s.play), s.item);
+        if (!names.includes(x.name)) names.push(x.name);
+    }
+    const by = new Map(carts.map(x => [x.item.id, x.item]));
+    return { items: items.map(i => by.get(i.id) || i).concat(fresh.map(x => x.item)), names };
 }
 function usedSamples(draft, items) {
     const c = R.unpackSampler(draft.recs[0].payload), out = [], by = new Map();
@@ -7706,7 +7793,7 @@ function numberForMissing(items, draft, side, num) {
     return n >= 0 ? n : num;
 }
 
-ED.slotops = { refs, uses, remap, samplesOn, sampleNamed, newInstrument, pointTo, replaceSample, addInstruments, usedSamples, equalSample,
+ED.slotops = { refs, uses, remap, samplesOn, sampleNamed, newInstrument, pointTo, replaceSample, addInstruments, importInstruments, usedSamples, equalSample,
     bringSamples, numberForMissing };
 })(globalThis.ED = globalThis.ED || {});
 </script>
@@ -12114,11 +12201,13 @@ ED.fm1 = api;
 /* Drops and conversions (specs/editor.md): files dropped on the TABLE, or picked with + ADD FILES, become its items, all
  * of each file: disks as they are, MOD / S3M / XM through IBXM's loaders, MIDI files, DX7 .syx, Juno-106 banks (.syx,
  * .106, .pat), sounds (a sample at the lowest rate that loses nothing heard, 8 bits, the file's own audio kept beside it;
- * one that looks like a Juno's tape asked about: CARTRIDGE or SAMPLE). The status line says what each made and what
+ * one that looks like a Juno's tape asked about: CARTRIDGE or SAMPLE; once a drop, whether to make an instrument for each
+ * in the sampler IMPORTED, with a WAV's own loop and note). The status line says what each made and what
  * could not be kept; tapes that did not read as cartridges are listed in a dialog once the rest are in.
- *   ED.drops.add(files) (the page); ED.drops.convert(name, bytes, { ask }) -> Promise<{ items, what, warnings }> (no
+ *   ED.drops.add(files) (the page); ED.drops.convert(name, bytes, { ask }) -> Promise<{ items, what, warnings, insts }> (no
  *   DOM; ask(name, machine) -> Promise<"CARTRIDGE" | "SAMPLE"> for a tape, SAMPLE when not given; a tape answered
- *   CARTRIDGE that does not read throws an error marked `tape`) */
+ *   CARTRIDGE that does not read throws an error marked `tape`; insts: a sound's [{ item, play }],
+ *   ED.slotops.importInstruments' list) */
 (function (ED) {
 "use strict";
 const M = ED.model, C = () => ED.conv;
@@ -12190,12 +12279,14 @@ async function sound(name, bytes, src, o) {
         if (!tape.ok) { const err = new Error("NOT READ: " + C().juno.tapeWhy(tape)); err.tape = true; throw err; }
         return fromRecs(C().juno.tapeRecs(tape, src.replace(/\.[^.]*$/, "")), src);
     }
-    const rate = C().suggestRate(snd);
+    const rate = C().importRate(snd);
     const base = String(name).replace(/\.[^.]*$/, "");
     const it = ED.cutting.sampleOf(snd, { chan: "mix", rate, bits: 8 }, base, src, true);
     it.side = "L";
     const what = "A SAMPLE, " + (rate / 1000).toFixed(1) + " KHZ, 8 BITS" + (M.isLong(it) ? ", " + M.longText(it) : "");
-    return { items: [it], what, warnings: [] };
+    /* (one TOO LONG no instrument may name) */
+    const insts = M.isLong(it) ? [] : [{ item: it, play: C().playOf(snd, rate, M.sampleEntry(it, [it]).length) }];
+    return { items: [it], what, warnings: [], insts };
 }
 
 /* a dialog of the page's own (the recorder, a question, another drop's) waited out before one of a drop opens: one
@@ -12223,6 +12314,20 @@ function asker(several) {
     };
 }
 
+/* once a drop, when it brought sounds: an instrument for each? -> Promise<boolean> (Esc: SAMPLES ONLY) */
+async function wantsInstruments(insts) {
+    await dialogFree();
+    const U = ED.ui, h = U.h, n = insts.length, loops = insts.filter(x => x.play.loop).length;
+    return new Promise(done => U.dialog({ title: n > 1 ? "MAKE AN INSTRUMENT FOR EACH OF THE " + n + " SAMPLES?" : "MAKE AN INSTRUMENT FOR THE SAMPLE?",
+        body: h("div", null,
+            h("p", null, "IN THE SAMPLER IMPORTED ON THE TABLE, TO COPY INTO YOUR OWN SAMPLERS" +
+                (loops ? n > 1 ? ". " + loops + " OF THEM WITH THE FILE'S LOOP." : ", WITH THE FILE'S LOOP." : ".")),
+            h("p", { class: "dim" }, "IT PLAYS THE WHOLE SAMPLE, SO OPTIMIZE KEEPS THE WHOLE LENGTH.")),
+        buttons: [{ label: n > 1 ? "MAKE INSTRUMENTS" : "MAKE AN INSTRUMENT", cls: "primary", onClick: () => done(true) },
+            { label: n > 1 ? "SAMPLES ONLY" : "SAMPLE ONLY", onClick: () => done(false) }],
+        onCancel: () => done(false) }));
+}
+
 /* the page: drops one after another (a drop's questions wait for the one before), each file in turn, all of a drop's
  * one step to UNDO; tapes that did not read listed in a dialog after */
 let queue = Promise.resolve();
@@ -12234,20 +12339,28 @@ async function addNow(files) {
     const U = ED.ui, app = ED.app, h = U.h;
     const said = [], bad = [], tapes = [];
     const ask = asker(files.filter(f => SOUND.includes(ext(f.name))).length > 1);
-    let n = 0, all = [];
+    let n = 0, all = [], insts = [];
     for (const f of files) {
         n++;
         U.busy("ADDING " + f.name.toUpperCase(), n / files.length);
         try {
             const r = await convert(f.name, new Uint8Array(await f.arrayBuffer()), { ask });
             all = all.concat(r.items);
+            insts = insts.concat(r.insts || []);
             said.push(f.name.toUpperCase() + ": " + r.what + (r.warnings.length ? " (" + r.warnings.slice(0, 3).join("; ") + (r.warnings.length > 3 ? "; …" : "") + ")" : ""));
         } catch (e) {
             (e && e.tape ? tapes : bad).push(f.name.toUpperCase() + ": " + String(e && e.message || e).toUpperCase());
         }
     }
     if (all.length) {
-        const st = Object.assign({}, app.st, { L: app.st.L.concat(all) });
+        const make = insts.length > 0 && await wantsInstruments(insts);
+        let L = app.st.L.concat(all);
+        if (make) {
+            const r = ED.slotops.importInstruments(L, insts);
+            L = r.items;
+            said.push((insts.length > 1 ? insts.length + " INSTRUMENTS" : "1 INSTRUMENT") + " IN " + r.names.join(", "));
+        }
+        const st = Object.assign({}, app.st, { L });
         app.commit(st, "ADDED " + said.join(" · ") + (bad.length ? " · NOT READ: " + bad.join(" · ") : ""), { ok: !bad.length,
             select: { side: "L", ids: all.filter(i => !i.owner).map(i => i.id) } });
     } else U.status(bad.length ? "NOT READ: " + bad.join(" · ") : "NOTHING ADDED", { err: !!bad.length });
